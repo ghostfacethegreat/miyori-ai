@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendAssistantText, makeMessage } from "../src/lib/chat";
+import { appendAssistantText, appendStreamChunk, makeMessage } from "../src/lib/chat";
 
 const existing = [
   { id: "assistant-1", role: "assistant" as const, content: "Hello", createdAt: 1 },
@@ -19,6 +19,31 @@ describe("appendAssistantText", () => {
 
   it("does not allocate a new array for an empty chunk", () => {
     expect(appendAssistantText(existing, "assistant-1", "")).toBe(existing);
+  });
+});
+
+describe("appendStreamChunk", () => {
+  const transcripts = {
+    alpha: existing,
+    beta: [
+      { id: "assistant-beta", role: "assistant" as const, content: "Beta", createdAt: 3 },
+    ],
+  };
+
+  it("appends only to the transcript and message named by the event", () => {
+    const next = appendStreamChunk(transcripts, "beta", "assistant-beta", " reply");
+
+    expect(next.alpha).toBe(transcripts.alpha);
+    expect(next.beta[0]?.content).toBe("Beta reply");
+    expect(transcripts.beta[0]?.content).toBe("Beta");
+  });
+
+  it("ignores chunks for sessions whose transcript is not loaded", () => {
+    expect(appendStreamChunk(transcripts, "missing", "assistant-1", " ignored")).toBe(transcripts);
+  });
+
+  it("ignores chunks for a message that no longer exists", () => {
+    expect(appendStreamChunk(transcripts, "alpha", "stale", " ignored")).toBe(transcripts);
   });
 });
 

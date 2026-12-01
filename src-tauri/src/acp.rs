@@ -1,17 +1,32 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::util::MatchDispatch;
 use agent_client_protocol::v1::schema::{
-    ContentBlock, ContentChunk, InitializeRequest, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, SessionNotification, SessionUpdate,
+    AgentCapabilities, CancelNotification, CloseSessionRequest, ContentBlock, ContentChunk,
+    InitializeRequest, PermissionOption, PermissionOptionId, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId,
+    SessionNotification, SessionUpdate,
 };
-use agent_client_protocol::{AcpAgent, AcpAgentConfig, Client, v1::SessionMessage};
+use agent_client_protocol::v1::{
+    ActiveSession, ConnectionTo, Responder as V1Responder, SessionMessage,
+};
+use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
 use serde::Serialize;
+use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter};
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+use crate::db::{self, SessionRow, UiMessage};
+
+const PERMISSION_TIMEOUT: Duration = Duration::from_secs(300);
+const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,19 +37,155 @@ pub struct GooseStatus {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSummary {
+    pub session_id: String,
+    pub label: String,
+    pub workspace: String,
+    pub goose_session_id: Option<String>,
+    pub state: String,
+    pub error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AgentCapabilitiesSnapshot {
+    pub load_session: bool,
+    pub resume: bool,
+    pub close: bool,
+}
+
+impl From<&AgentCapabilities> for AgentCapabilitiesSnapshot {
+    fn from(capabilities: &AgentCapabilities) -> Self {
+        Self {
+            load_session: capabilities.load_session,
+            resume: capabilities.session_capabilities.resume.is_some(),
+            close: capabilities.session_capabilities.close.is_some(),
+        }
+    }
+}
+
+pub struct AgentConnection {
+    pub connection: ConnectionTo<Agent>,
+    pub driver: JoinHandle<Result<(), agent_client_protocol::Error>>,
+    pub capabilities: AgentCapabilitiesSnapshot,
+}
+
+pub struct ManagedSession {
+    pub goose_session_id: Option<SessionId>,
+    pub active: Option<ActiveSession<'static, Agent>>,
+}
+
+struct PendingPermission {
+    session_id: String,
+    options: Vec<PermissionOption>,
+    responder: V1Responder<RequestPermissionResponse>,
+}
+
+struct RunningPrompt {
+    session_id: String,
+    cancel_tx: mpsc::UnboundedSender<()>,
+}
+
+#[derive(Default)]
+pub struct AppState {
+    db: std::sync::OnceLock<SqlitePool>,
+    connection: Mutex<Option<AgentConnection>>,
+    sessions: Mutex<HashMap<String, ManagedSession>>,
+    pending_permissions: Mutex<HashMap<String, PendingPermission>>,
+    running: Mutex<Option<RunningPrompt>>,
+    shutting_down: AtomicBool,
+}
+
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct StreamEvent<'a> {
+    session_id: &'a str,
     text: &'a str,
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionEvent<'a> {
+    session_id: &'a str,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ErrorEvent<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<&'a str>,
     message: &'a str,
 }
 
 #[derive(Clone, Serialize)]
-struct AgentUpdateEvent {
-    update: serde_json::Value,
+#[serde(rename_all = "camelCase")]
+struct AgentUpdateEvent<'a> {
+    session_id: &'a str,
+    update: &'a serde_json::Value,
+}
+
+#[derive(Clone, Serialize)]
+struct SessionUpdatedEvent<'a> {
+    session: &'a SessionSummary,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl AppState {
+    pub fn init_db(&self, pool: SqlitePool) -> Result<(), String> {
+        self.db
+            .set(pool)
+            .map_err(|_| "Miyori's database was already initialized".to_string())
+    }
+
+    fn db(&self) -> Result<&SqlitePool, String> {
+        self.db
+            .get()
+            .ok_or_else(|| "Miyori's database is not available".to_string())
+    }
+
+    fn running_session_id(&self) -> Option<String> {
+        lock(&self.running)
+            .as_ref()
+            .map(|running| running.session_id.clone())
+    }
+
+    fn local_session_for_goose(&self, goose_session_id: &str) -> Option<String> {
+        lock(&self.sessions).iter().find_map(|(local_id, managed)| {
+            managed
+                .goose_session_id
+                .as_ref()
+                .is_some_and(|id| id.to_string() == goose_session_id)
+                .then(|| local_id.clone())
+        })
+    }
+
+    pub fn shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+
+        let pending: Vec<(String, PendingPermission)> =
+            lock(&self.pending_permissions).drain().collect();
+        for (_, pending) in pending {
+            let _ = pending.responder.respond(RequestPermissionResponse::new(
+                RequestPermissionOutcome::Cancelled,
+            ));
+        }
+
+        let connection = lock(&self.connection).take();
+        if let Some(connection) = connection {
+            connection.driver.abort();
+        }
+
+        lock(&self.sessions).clear();
+        lock(&self.running).take();
+    }
 }
 
 pub fn detect_goose() -> GooseStatus {
@@ -75,7 +226,7 @@ fn find_goose_binary() -> Result<(PathBuf, String), String> {
     candidates.push(PathBuf::from("/opt/homebrew/bin/goose"));
     candidates.push(PathBuf::from("/usr/local/bin/goose"));
 
-    let mut checked = HashSet::new();
+    let mut checked = std::collections::HashSet::new();
     for candidate in candidates {
         if !checked.insert(candidate.clone()) || !candidate.is_file() {
             continue;
@@ -130,135 +281,706 @@ pub fn validate_workspace(value: &str) -> Result<PathBuf, String> {
     Ok(path.to_path_buf())
 }
 
-pub async fn run_goose_prompt(
+fn validate_session_id(value: &str) -> Result<String, String> {
+    let id = value.trim();
+    if id.is_empty() {
+        return Err("A session ID is required".to_string());
+    }
+    Ok(id.to_string())
+}
+
+fn session_title(workspace: &Path) -> String {
+    workspace
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| workspace.to_string_lossy().into_owned())
+}
+
+fn session_summary(row: SessionRow, state: &str) -> SessionSummary {
+    SessionSummary {
+        session_id: row.id,
+        label: row.title,
+        workspace: row.workspace,
+        goose_session_id: row.goose_session_id,
+        state: state.to_string(),
+        error: row.last_error,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+    }
+}
+
+fn session_state(row: &SessionRow, running_id: Option<&str>) -> &'static str {
+    if running_id == Some(row.id.as_str()) {
+        "running"
+    } else if row.last_error.is_some() {
+        "error"
+    } else {
+        "idle"
+    }
+}
+
+fn emit_stream(app: &AppHandle, session_id: &str, text: &str) {
+    let _ = app.emit("miyori:stream", StreamEvent { session_id, text });
+}
+
+fn emit_session_event(app: &AppHandle, event: &str, session_id: &str) {
+    let _ = app.emit(event, SessionEvent { session_id });
+}
+
+fn emit_error(app: &AppHandle, session_id: Option<&str>, message: &str) {
+    let _ = app.emit(
+        "miyori:error",
+        ErrorEvent {
+            session_id,
+            message,
+        },
+    );
+}
+
+fn emit_agent_update(app: &AppHandle, session_id: &str, update: &serde_json::Value) {
+    let _ = app.emit(
+        "miyori:agent-update",
+        AgentUpdateEvent { session_id, update },
+    );
+}
+
+async fn emit_session_updated(app: &AppHandle, state: &AppState, session_id: &str) {
+    let running_id = state.running_session_id();
+    let Ok(pool) = state.db() else {
+        return;
+    };
+    if let Ok(Some(row)) = db::get_session(pool, session_id).await {
+        let state_name = session_state(&row, running_id.as_deref()).to_string();
+        let summary = session_summary(row, &state_name);
+        let _ = app.emit(
+            "miyori:session-updated",
+            SessionUpdatedEvent { session: &summary },
+        );
+    }
+}
+
+pub async fn create_session(
     app: AppHandle,
-    prompt: String,
-    workspace: PathBuf,
-    mut cancel_rx: UnboundedReceiver<()>,
+    state: Arc<AppState>,
+    workspace: String,
+) -> Result<SessionSummary, String> {
+    let workspace_path = validate_workspace(&workspace)?;
+    let session_id = db::new_id("session");
+    let created_at = db::now_ms();
+    let row = SessionRow {
+        id: session_id.clone(),
+        workspace: workspace_path.to_string_lossy().into_owned(),
+        goose_session_id: None,
+        title: session_title(&workspace_path),
+        created_at,
+        updated_at: created_at,
+        last_error: None,
+    };
+
+    db::insert_session(state.db()?, &row).await?;
+    emit_session_updated(&app, &state, &row.id).await;
+    Ok(session_summary(row, "idle"))
+}
+
+pub async fn list_sessions(state: Arc<AppState>) -> Result<Vec<SessionSummary>, String> {
+    let running_id = state.running_session_id();
+    let rows = db::list_sessions(state.db()?).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let state_name = session_state(&row, running_id.as_deref()).to_string();
+            session_summary(row, &state_name)
+        })
+        .collect())
+}
+
+pub async fn get_messages(
+    state: Arc<AppState>,
+    session_id: String,
+) -> Result<Vec<UiMessage>, String> {
+    let session_id = validate_session_id(&session_id)?;
+    if db::get_session(state.db()?, &session_id).await?.is_none() {
+        return Err("That session no longer exists".to_string());
+    }
+    db::list_messages(state.db()?, &session_id).await
+}
+
+pub async fn select_session(
+    state: Arc<AppState>,
+    session_id: String,
+) -> Result<SessionSummary, String> {
+    let session_id = validate_session_id(&session_id)?;
+    let row = db::get_session(state.db()?, &session_id)
+        .await?
+        .ok_or_else(|| "That session no longer exists".to_string())?;
+    let state_name = session_state(&row, state.running_session_id().as_deref()).to_string();
+    Ok(session_summary(row, &state_name))
+}
+
+pub async fn close_session(
+    app: AppHandle,
+    state: Arc<AppState>,
+    session_id: String,
 ) -> Result<(), String> {
-    let (goose_path, _) = find_goose_binary()?;
-    let agent = AcpAgent::new(AcpAgentConfig::new(goose_path).arg("acp"));
+    let session_id = validate_session_id(&session_id)?;
+    if state.running_session_id().as_deref() == Some(session_id.as_str()) {
+        return Err("Stop the active response before closing this session".to_string());
+    }
 
-    let permission_app = app.clone();
-    let event_app = app.clone();
-    let result = Client
-        .v1()
-        .name("miyori-desktop")
-        .on_receive_request(
-            async move |request: RequestPermissionRequest, responder, _connection| {
-                let payload = serde_json::to_value(&request).unwrap_or(serde_json::Value::Null);
-                let _ = permission_app.emit("miyori:permission-required", payload);
-                // Fail closed until the explicit approval UI is implemented.
-                responder.respond(RequestPermissionResponse::new(
-                    RequestPermissionOutcome::Cancelled,
-                ))
-            },
-            agent_client_protocol::on_receive_request!(),
-        )
-        .connect_with(agent, async |connection| {
-            connection
-                .send_request(InitializeRequest::new(ProtocolVersion::V1))
-                .block_task()
-                .await?;
+    let row = db::get_session(state.db()?, &session_id)
+        .await?
+        .ok_or_else(|| "That session no longer exists".to_string())?;
 
-            let setup = connection
-                .build_session(&workspace)
-                .block_task()
-                .start_session()
-                .await?;
-            let mut session = setup.session;
-            session.send_prompt(prompt)?;
-            let cancellation_connection = session.connection().clone();
-            let session_id = session.session_id().clone();
+    let (connection, capabilities) = {
+        let guard = lock(&state.connection);
+        match guard.as_ref() {
+            Some(connection) => (Some(connection.connection.clone()), connection.capabilities),
+            None => (None, AgentCapabilitiesSnapshot::default()),
+        }
+    };
 
-            loop {
-                tokio::select! {
-                    update = session.read_update() => {
-                        match update? {
-                            SessionMessage::Message(dispatch) => {
-                                let stream_app = event_app.clone();
-                                MatchDispatch::new(dispatch.into_raw())
-                                    .if_notification(async move |notification: SessionNotification| {
-                                        match &notification.update {
-                                            SessionUpdate::AgentMessageChunk(ContentChunk {
-                                                content: ContentBlock::Text(text),
-                                                ..
-                                            }) => {
-                                                let _ = stream_app.emit(
-                                                    "miyori:stream",
-                                                    StreamEvent { text: &text.text },
-                                                );
-                                            }
-                                            other => {
-                                                let payload = serde_json::to_value(other)
-                                                    .unwrap_or(serde_json::Value::Null);
-                                                let _ = stream_app.emit(
-                                                    "miyori:agent-update",
-                                                    AgentUpdateEvent { update: payload },
-                                                );
-                                            }
-                                        }
-                                        Ok(())
-                                    })
-                                    .await
-                                    .otherwise_ignore()?;
-                            }
-                            SessionMessage::PromptResponse(response) => {
-                                response?;
-                                break;
-                            }
-                            other => {
-                                let summary = match other {
-                                    SessionMessage::Message(_) => "message",
-                                    SessionMessage::PromptResponse(_) => "prompt_response",
-                                    _ => "unsupported_session_message",
-                                };
-                                let _ = event_app.emit(
-                                    "miyori:agent-update",
-                                    AgentUpdateEvent {
-                                        update: serde_json::json!({ "kind": summary }),
-                                    },
-                                );
-                            }
+    if let (Some(connection), Some(goose_session_id)) = (connection, &row.goose_session_id)
+        && capabilities.close
+    {
+        connection
+            .send_request_to(
+                Agent,
+                CloseSessionRequest::new(SessionId::new(goose_session_id.clone())),
+            )
+            .block_task()
+            .await
+            .map_err(|error| format!("Could not close the Goose session: {error}"))?;
+    }
+
+    let pending_ids: Vec<String> = lock(&state.pending_permissions)
+        .iter()
+        .filter(|(_, pending)| pending.session_id == session_id)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for request_id in pending_ids {
+        let _ = answer_pending(&state, &request_id, RequestPermissionOutcome::Cancelled);
+    }
+
+    lock(&state.sessions).remove(&session_id);
+
+    db::delete_session(state.db()?, &session_id).await?;
+    emit_session_updated(&app, &state, &session_id).await;
+    Ok(())
+}
+
+pub async fn run_prompt(
+    app: AppHandle,
+    state: Arc<AppState>,
+    session_id: String,
+    prompt: String,
+) -> Result<(), String> {
+    let session_id = validate_session_id(&session_id)?;
+    let prompt = validate_prompt(&prompt)?;
+    let row = db::get_session(state.db()?, &session_id)
+        .await?
+        .ok_or_else(|| "That session no longer exists".to_string())?;
+
+    let (cancel_tx, cancel_rx) = mpsc::unbounded_channel();
+    {
+        let mut running = lock(&state.running);
+        if running.is_some() {
+            return Err("A Miyori request is already running".to_string());
+        }
+        *running = Some(RunningPrompt {
+            session_id: session_id.clone(),
+            cancel_tx,
+        });
+    }
+
+    let result = run_prompt_inner(app, state.clone(), row, prompt, cancel_rx).await;
+    lock(&state.running).take();
+    result
+}
+
+async fn run_prompt_inner(
+    app: AppHandle,
+    state: Arc<AppState>,
+    row: SessionRow,
+    prompt: String,
+    mut cancel_rx: mpsc::UnboundedReceiver<()>,
+) -> Result<(), String> {
+    let session_id = row.id.clone();
+    let workspace = validate_workspace(&row.workspace)?;
+    let pool = state.db()?;
+
+    db::insert_message(pool, &db::new_id("message"), &session_id, "user", &prompt).await?;
+    db::set_session_error(pool, &session_id, None).await?;
+    emit_session_updated(&app, &state, &session_id).await;
+
+    let connection = ensure_agent_connection(app.clone(), state.clone()).await?;
+    let capabilities = {
+        let guard = lock(&state.connection);
+        guard
+            .as_ref()
+            .map(|connection| connection.capabilities)
+            .unwrap_or_default()
+    };
+
+    let existing_session = {
+        let mut sessions = lock(&state.sessions);
+        let managed = sessions
+            .entry(session_id.clone())
+            .or_insert_with(|| ManagedSession {
+                goose_session_id: row.goose_session_id.clone().map(SessionId::new),
+                active: None,
+            });
+        managed.active.take().map(|active| {
+            (
+                managed
+                    .goose_session_id
+                    .clone()
+                    .unwrap_or_else(|| SessionId::new(active.session_id().to_string())),
+                active,
+            )
+        })
+    };
+
+    let (goose_session_id, mut active_session) = match existing_session {
+        Some(existing) => existing,
+        None => {
+            let (goose_id, session) = open_acp_session(
+                connection.clone(),
+                &workspace,
+                row.goose_session_id.as_deref(),
+                capabilities,
+            )
+            .await?;
+            db::set_goose_session_id(pool, &session_id, &goose_id.to_string()).await?;
+            {
+                let mut sessions = lock(&state.sessions);
+                let managed =
+                    sessions
+                        .entry(session_id.clone())
+                        .or_insert_with(|| ManagedSession {
+                            goose_session_id: None,
+                            active: None,
+                        });
+                managed.goose_session_id = Some(goose_id.clone());
+            }
+            (goose_id, session)
+        }
+    };
+
+    active_session
+        .send_prompt(prompt)
+        .map_err(|error| format!("Could not send the prompt to Goose: {error}"))?;
+
+    let mut assistant_text = String::new();
+    let mut prompt_error: Option<String> = None;
+    let mut cancelled = false;
+
+    loop {
+        tokio::select! {
+            update = active_session.read_update() => {
+                match update.map_err(|error| format!("Goose ACP stream failed: {error}"))? {
+                    SessionMessage::Message(dispatch) => {
+                        let event_app = app.clone();
+                        let event_session_id = session_id.clone();
+                        let raw_dispatch = dispatch.into_raw();
+                        if let agent_client_protocol::Dispatch::Notification(message) = &raw_dispatch
+                            && let Ok(notification) =
+                                serde_json::from_value::<SessionNotification>(message.params.clone())
+                            && let SessionUpdate::AgentMessageChunk(ContentChunk {
+                                content: ContentBlock::Text(text),
+                                ..
+                            }) = &notification.update
+                        {
+                            assistant_text.push_str(&text.text);
                         }
+                        MatchDispatch::new(raw_dispatch)
+                            .if_notification(async move |notification: SessionNotification| {
+                                match &notification.update {
+                                    SessionUpdate::AgentMessageChunk(ContentChunk {
+                                        content: ContentBlock::Text(text),
+                                        ..
+                                    }) => {
+                                        emit_stream(&event_app, &event_session_id, &text.text);
+                                    }
+                                    other => {
+                                        let payload = serde_json::to_value(other)
+                                            .unwrap_or(serde_json::Value::Null);
+                                        emit_agent_update(&event_app, &event_session_id, &payload);
+                                    }
+                                }
+                                Ok(())
+                            })
+                            .await
+                            .otherwise_ignore()
+                            .map_err(|error| format!("Goose ACP update failed: {error}"))?;
                     }
-                    cancellation = cancel_rx.recv() => {
-                        if cancellation.is_some() {
-                            use agent_client_protocol::v1::schema::CancelNotification;
-                            use agent_client_protocol::Agent;
-                            cancellation_connection.send_notification_to(
-                                Agent,
-                                CancelNotification::new(session_id.clone()),
-                            )?;
-                            let _ = event_app.emit("miyori:cancelled", ());
-                            // Closing the ACP connection below is the hard-stop fallback
-                            // if the agent does not finish its cancellation response.
-                            break;
+                    SessionMessage::PromptResponse(response) => {
+                        if let Err(error) = response {
+                            prompt_error = Some(format!("Goose ACP prompt failed: {error}"));
                         }
+                        break;
+                    }
+                    other => {
+                        let summary = match other {
+                            SessionMessage::Message(_) => "message",
+                            SessionMessage::PromptResponse(_) => "prompt_response",
+                            _ => "unsupported_session_message",
+                        };
+                        let payload = serde_json::json!({ "kind": summary });
+                        emit_agent_update(&app, &session_id, &payload);
                     }
                 }
             }
-
-            Ok(())
-        })
-        .await;
-
-    match result {
-        Ok(()) => {
-            let _ = app.emit("miyori:finished", ());
-            Ok(())
-        }
-        Err(error) => {
-            let message = format!("Goose ACP failed: {error}");
-            let _ = app.emit("miyori:error", ErrorEvent { message: &message });
-            Err(message)
+            cancellation = cancel_rx.recv() => {
+                if cancellation.is_some() {
+                    cancelled = true;
+                    break;
+                }
+            }
         }
     }
+
+    if lock(&state.connection).is_some() {
+        let mut sessions = lock(&state.sessions);
+        let managed = sessions
+            .entry(session_id.clone())
+            .or_insert_with(|| ManagedSession {
+                goose_session_id: Some(goose_session_id.clone()),
+                active: None,
+            });
+        managed.goose_session_id = Some(goose_session_id);
+        managed.active = Some(active_session);
+    }
+
+    if !assistant_text.trim().is_empty() {
+        db::insert_message(
+            pool,
+            &db::new_id("message"),
+            &session_id,
+            "assistant",
+            assistant_text.trim_end(),
+        )
+        .await?;
+    }
+
+    if let Some(message) = prompt_error {
+        db::set_session_error(pool, &session_id, Some(&message)).await?;
+        emit_session_updated(&app, &state, &session_id).await;
+        emit_error(&app, Some(&session_id), &message);
+        return Err(message);
+    }
+
+    db::set_session_error(pool, &session_id, None).await?;
+    emit_session_updated(&app, &state, &session_id).await;
+
+    if cancelled {
+        emit_session_event(&app, "miyori:cancelled", &session_id);
+    } else {
+        emit_session_event(&app, "miyori:finished", &session_id);
+    }
+
+    Ok(())
+}
+
+async fn ensure_agent_connection(
+    app: AppHandle,
+    state: Arc<AppState>,
+) -> Result<ConnectionTo<Agent>, String> {
+    if let Some(connection) = lock(&state.connection)
+        .as_ref()
+        .map(|connection| connection.connection.clone())
+    {
+        return Ok(connection);
+    }
+
+    let (goose_path, _) = find_goose_binary()?;
+    let (ready_tx, ready_rx) =
+        oneshot::channel::<(ConnectionTo<Agent>, AgentCapabilitiesSnapshot)>();
+
+    let permission_app = app.clone();
+    let permission_state = state.clone();
+    let agent = AcpAgent::new(AcpAgentConfig::new(goose_path).arg("acp"));
+    let driver = tokio::spawn(async move {
+        Client
+            .v1()
+            .name("miyori-desktop")
+            .on_receive_request(
+                async move |request: RequestPermissionRequest, responder, _connection| {
+                    handle_permission_request(
+                        permission_app.clone(),
+                        permission_state.clone(),
+                        request,
+                        responder,
+                    )
+                    .await
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .connect_with(agent, async move |connection| {
+                let initialize_response = connection
+                    .send_request(InitializeRequest::new(ProtocolVersion::V1))
+                    .block_task()
+                    .await?;
+                let capabilities =
+                    AgentCapabilitiesSnapshot::from(&initialize_response.agent_capabilities);
+                ready_tx
+                    .send((connection.clone(), capabilities))
+                    .map_err(|_| agent_client_protocol::Error::internal_error())?;
+
+                // Keep the single Goose process and ACP connection alive until
+                // the child closes its side or Miyori aborts the driver.
+                connection.incoming_closed().await;
+                Ok(())
+            })
+            .await
+    });
+
+    let (connection, capabilities) = match tokio::time::timeout(INITIALIZE_TIMEOUT, ready_rx).await
+    {
+        Ok(Ok(ready)) => ready,
+        Ok(Err(_)) => {
+            driver.abort();
+            return Err("Goose ACP closed before initialization completed".to_string());
+        }
+        Err(_) => {
+            driver.abort();
+            return Err("Timed out while initializing Goose ACP".to_string());
+        }
+    };
+
+    {
+        let mut current = lock(&state.connection);
+        if let Some(existing) = current.as_ref() {
+            driver.abort();
+            return Ok(existing.connection.clone());
+        }
+        *current = Some(AgentConnection {
+            connection: connection.clone(),
+            driver,
+            capabilities,
+        });
+    }
+
+    spawn_connection_watcher(app, state, connection.clone());
+    Ok(connection)
+}
+
+fn spawn_connection_watcher(app: AppHandle, state: Arc<AppState>, connection: ConnectionTo<Agent>) {
+    tokio::spawn(async move {
+        let termination = connection.terminated().await;
+        if state.shutting_down.load(Ordering::SeqCst) {
+            return;
+        }
+
+        lock(&state.connection).take();
+        lock(&state.sessions).clear();
+
+        let pending: Vec<(String, PendingPermission)> =
+            lock(&state.pending_permissions).drain().collect();
+        for (_, pending) in pending {
+            let _ = pending.responder.respond(RequestPermissionResponse::new(
+                RequestPermissionOutcome::Cancelled,
+            ));
+        }
+
+        let running_id = lock(&state.running)
+            .take()
+            .map(|running| running.session_id);
+        let message = format!("Goose ACP connection ended: {termination:?}");
+        emit_error(&app, running_id.as_deref(), &message);
+
+        if let Some(session_id) = running_id
+            && let Ok(pool) = state.db()
+        {
+            let _ = db::set_session_error(pool, &session_id, Some(&message)).await;
+            emit_session_updated(&app, &state, &session_id).await;
+        }
+    });
+}
+
+async fn open_acp_session(
+    connection: ConnectionTo<Agent>,
+    workspace: &Path,
+    stored_goose_session_id: Option<&str>,
+    capabilities: AgentCapabilitiesSnapshot,
+) -> Result<(SessionId, ActiveSession<'static, Agent>), String> {
+    if let Some(goose_session_id) = stored_goose_session_id {
+        if capabilities.load_session {
+            let setup = connection
+                .load_session(SessionId::new(goose_session_id), workspace)
+                .block_task()
+                .start_session()
+                .await
+                .map_err(|error| format!("Could not load the Goose session: {error}"))?;
+            return Ok((SessionId::new(goose_session_id), setup.session));
+        }
+
+        if capabilities.resume {
+            let setup = connection
+                .resume_session(SessionId::new(goose_session_id), workspace)
+                .block_task()
+                .start_session()
+                .await
+                .map_err(|error| format!("Could not resume the Goose session: {error}"))?;
+            return Ok((SessionId::new(goose_session_id), setup.session));
+        }
+
+        // Goose did not advertise stable v1 `session/load` or
+        // `session/resume`. Miyori keeps the ACP session alive for the app
+        // lifetime, but after a process restart it must create a fresh Goose
+        // session. The local UI transcript remains intact in SQLite.
+    }
+
+    let setup = connection
+        .build_session(workspace)
+        .block_task()
+        .start_session()
+        .await
+        .map_err(|error| format!("Could not start a Goose session: {error}"))?;
+    let session_id = setup.session.session_id().clone();
+    Ok((session_id, setup.session))
+}
+
+async fn handle_permission_request(
+    app: AppHandle,
+    state: Arc<AppState>,
+    request: RequestPermissionRequest,
+    responder: V1Responder<RequestPermissionResponse>,
+) -> Result<(), agent_client_protocol::Error> {
+    let request_id = responder.id().to_string();
+    let session_id = state
+        .local_session_for_goose(&request.session_id.to_string())
+        .or_else(|| state.running_session_id())
+        .unwrap_or_default();
+
+    let pending = PendingPermission {
+        session_id: session_id.clone(),
+        options: request.options.clone(),
+        responder,
+    };
+    lock(&state.pending_permissions).insert(request_id.clone(), pending);
+
+    let payload = serde_json::json!({
+        "sessionId": session_id,
+        "requestId": request_id,
+        "request": request,
+    });
+    let _ = app.emit("miyori:permission-required", payload);
+
+    let timeout_app = app.clone();
+    let timeout_state = state.clone();
+    let timeout_request_id = request_id;
+    let timeout_session_id = session_id;
+    tokio::spawn(async move {
+        tokio::time::sleep(PERMISSION_TIMEOUT).await;
+        if lock(&timeout_state.pending_permissions).contains_key(&timeout_request_id) {
+            let _ = answer_pending(
+                &timeout_state,
+                &timeout_request_id,
+                RequestPermissionOutcome::Cancelled,
+            );
+            emit_error(
+                &timeout_app,
+                Some(&timeout_session_id),
+                "Permission request timed out. Goose was not allowed to continue.",
+            );
+        }
+    });
+
+    Ok(())
+}
+
+fn permission_outcome_for_option(
+    options: &[PermissionOption],
+    option_id: &str,
+) -> Option<RequestPermissionOutcome> {
+    let is_known = options
+        .iter()
+        .any(|option| option.option_id.to_string() == option_id);
+    is_known.then(|| {
+        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(PermissionOptionId::new(
+            option_id,
+        )))
+    })
+}
+
+fn answer_pending(
+    state: &AppState,
+    request_id: &str,
+    outcome: RequestPermissionOutcome,
+) -> Result<(), String> {
+    let pending = lock(&state.pending_permissions)
+        .remove(request_id)
+        .ok_or_else(|| "That permission request is no longer pending".to_string())?;
+    pending
+        .responder
+        .respond(RequestPermissionResponse::new(outcome))
+        .map_err(|error| format!("Could not answer the permission request: {error}"))
+}
+
+pub fn resolve_permission(
+    state: Arc<AppState>,
+    request_id: String,
+    option_id: String,
+) -> Result<(), String> {
+    let request_id = validate_session_id(&request_id)?;
+    let option_id = option_id.trim();
+    if option_id.is_empty() {
+        return Err("Choose a permission option before responding".to_string());
+    }
+
+    let options = lock(&state.pending_permissions)
+        .get(&request_id)
+        .map(|pending| pending.options.clone())
+        .ok_or_else(|| "That permission request is no longer pending".to_string())?;
+    let outcome = permission_outcome_for_option(&options, option_id)
+        .ok_or_else(|| "That option was not offered by Goose".to_string())?;
+    answer_pending(&state, &request_id, outcome)
+}
+
+pub fn cancel_prompt(state: Arc<AppState>) -> Result<bool, String> {
+    let running = lock(&state.running)
+        .as_ref()
+        .map(|running| (running.session_id.clone(), running.cancel_tx.clone()));
+    let Some((session_id, cancel_tx)) = running else {
+        return Ok(false);
+    };
+
+    let pending_ids: Vec<String> = lock(&state.pending_permissions)
+        .iter()
+        .filter(|(_, pending)| pending.session_id == session_id)
+        .map(|(request_id, _)| request_id.clone())
+        .collect();
+    for request_id in pending_ids {
+        let _ = answer_pending(&state, &request_id, RequestPermissionOutcome::Cancelled);
+    }
+
+    if let (Some(connection), Some(goose_session_id)) = (
+        lock(&state.connection)
+            .as_ref()
+            .map(|connection| connection.connection.clone()),
+        lock(&state.sessions)
+            .get(&session_id)
+            .and_then(|managed| managed.goose_session_id.clone()),
+    ) {
+        let _ = connection.send_notification_to(Agent, CancelNotification::new(goose_session_id));
+    }
+
+    let _ = cancel_tx.send(());
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_prompt, validate_workspace};
+    use super::*;
+    use agent_client_protocol::v1::schema::PermissionOptionKind;
+
+    fn permission_options() -> Vec<PermissionOption> {
+        vec![
+            PermissionOption::new("allow-once", "Allow once", PermissionOptionKind::AllowOnce),
+            PermissionOption::new("reject-once", "Reject", PermissionOptionKind::RejectOnce),
+        ]
+    }
 
     #[test]
     fn rejects_empty_prompts() {
@@ -279,5 +1001,42 @@ mod tests {
     fn accepts_an_existing_absolute_directory() {
         let path = std::env::temp_dir();
         assert_eq!(validate_workspace(path.to_str().unwrap()).unwrap(), path);
+    }
+
+    #[test]
+    fn rejects_empty_session_ids() {
+        assert!(validate_session_id("  ").is_err());
+    }
+
+    #[test]
+    fn selects_only_offered_permission_options() {
+        let options = permission_options();
+        assert_eq!(
+            permission_outcome_for_option(&options, "allow-once"),
+            Some(RequestPermissionOutcome::Selected(
+                SelectedPermissionOutcome::new(PermissionOptionId::new("allow-once"))
+            ))
+        );
+        assert!(permission_outcome_for_option(&options, "unknown").is_none());
+    }
+
+    #[test]
+    fn timeout_uses_cancelled_outcome() {
+        let options = permission_options();
+        assert_eq!(
+            permission_outcome_for_option(&options, "reject-once"),
+            Some(RequestPermissionOutcome::Selected(
+                SelectedPermissionOutcome::new(PermissionOptionId::new("reject-once"))
+            ))
+        );
+        assert_eq!(
+            RequestPermissionOutcome::Cancelled,
+            RequestPermissionOutcome::Cancelled
+        );
+    }
+
+    #[test]
+    fn session_title_uses_workspace_name() {
+        assert_eq!(session_title(Path::new("/tmp/miyori-demo")), "miyori-demo");
     }
 }

@@ -5,13 +5,89 @@ export type GooseStatus = {
   message: string;
 };
 
+export type ChatRole = "user" | "assistant";
+
 export type ChatMessage = {
   id: string;
-  role: "user" | "assistant";
+  role: ChatRole;
   content: string;
   createdAt: number;
 };
 
-export type StreamPayload = { text: string };
-export type ErrorPayload = { message: string };
-export type AgentUpdatePayload = { update: unknown };
+/** Messages returned by the backend `get_messages` command. */
+export type UiMessage = ChatMessage;
+
+export type SessionState = "idle" | "running" | "error" | "unknown";
+
+export type SessionSummary = {
+  sessionId: string;
+  label: string;
+  workspace: string;
+  gooseSessionId: string | null;
+  state: SessionState;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type UnknownRecord = Record<string, unknown>;
+
+export type StreamPayload = {
+  sessionId: string;
+  text: string;
+};
+
+export type ErrorPayload = {
+  sessionId?: string;
+  message: string;
+};
+
+export type AgentUpdatePayload = {
+  sessionId: string;
+  update: unknown;
+};
+
+export type SessionPayload = {
+  sessionId: string;
+};
+
+export type CancelledPayload = SessionPayload;
+
+export type SessionUpdatedPayload = {
+  session: unknown;
+};
+
+export type PermissionOption = {
+  optionId: string;
+  label: string;
+  kind: string | null;
+};
+
+export type PermissionRequestView = {
+  title: string;
+  detail: string;
+  options: PermissionOption[];
+};
+
+export type PermissionRequiredPayload = {
+  sessionId: string;
+  requestId: string;
+  request: unknown;
+};
+
+export type ActivePermissionRequest = PermissionRequestView & {
+  sessionId: string;
+  requestId: string;
+};
+
+export type ActivityLevel = "info" | "success" | "error";
+
+export type ActivitySummary = {
+  message: string;
+  level: ActivityLevel;
+};
+
+export type ActivityItem = ActivitySummary & {
+  id: string;
+  createdAt: number;
+};
