@@ -5,9 +5,9 @@
 - [x] Define Miyori / Goose ownership boundary.
 - [x] Add initial Tauri 2 + React + TypeScript scaffold.
 - [x] Add initial GitHub documentation, contribution rules and issue templates.
-- [ ] Publish `ghostfacethegreat/miyori-ai`.
-- [ ] Generate and commit `pnpm-lock.yaml` and `Cargo.lock` from the target Mac.
-- [ ] Add CI after lockfiles exist.
+- [x] Publish `ghostfacethegreat/miyori-ai`.
+- [x] Generate and commit `pnpm-lock.yaml` and `Cargo.lock` from the target Mac.
+- [x] Add CI after lockfiles exist.
 
 **Exit:** public repository with reproducible dependency resolution and no secrets.
 
