@@ -26,7 +26,7 @@
 
 **Exit:** a reproducible native build that completes a real Goose request, streams text, cancels correctly, and never silently approves tool permissions.
 
-## M2 — Persistent companion chat
+## M2 — Persistent companion chat (in progress)
 
 - [ ] Keep a Goose ACP connection alive while Miyori is open.
 - [ ] Support multiple turns within one session.
