@@ -1,0 +1,22 @@
+# Node / frontend
+node_modules/
+dist/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Rust / Tauri
+/src-tauri/target/
+/src-tauri/gen/
+
+# Local-only data and secrets
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/

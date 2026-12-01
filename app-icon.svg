@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Miyori AI icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#17102b"/>
+      <stop offset="0.55" stop-color="#2c1a4d"/>
+      <stop offset="1" stop-color="#6d3db8"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="50%">
+      <stop offset="0" stop-color="#fff2ff" stop-opacity="0.95"/>
+      <stop offset="0.5" stop-color="#d6a8ff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#d6a8ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="moon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e7c8ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="230" fill="url(#bg)"/>
+  <circle cx="512" cy="470" r="330" fill="url(#glow)"/>
+  <path d="M630 280a245 245 0 1 0 114 431 275 275 0 1 1-114-431z" fill="url(#moon)"/>
+  <path d="M296 256l24 64 64 24-64 24-24 64-24-64-64-24 64-24 24-64z" fill="#f4d7ff"/>
+  <circle cx="735" cy="664" r="18" fill="#ffd1f2"/>
+  <circle cx="290" cy="730" r="12" fill="#ffd1f2"/>
+  <circle cx="790" cy="270" r="11" fill="#ffd1f2"/>
+</svg>
