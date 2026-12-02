@@ -1,140 +1,224 @@
-# Miyori AI 🌸
+<p align="center">
+  <img src="docs/assets/miyori-banner.svg" alt="Miyori AI — Your companion. Your agents. Your world." width="100%">
+</p>
 
-**Your companion. Your agents. Your world.**
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8f72ce.svg" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/stage-pre--alpha-6c6282.svg" alt="Pre-alpha">
+  <img src="https://img.shields.io/badge/target-macOS-77718b.svg" alt="macOS target">
+  <img src="https://img.shields.io/badge/agent%20runtime-Goose-9c83d7.svg" alt="Goose agent runtime">
+</p>
 
-Miyori is an open-source desktop AI companion built around the Goose agent runtime. Miyori owns the companion experience, desktop interface, customization and avatar ecosystem. Goose owns agent execution, model providers, tools and agent sessions.
+<p align="center">
+  <strong>An open-source desktop home for a companion that can grow with you.</strong><br>
+  Personalize the identity. Keep your sessions close. Let Goose handle the agent work.
+</p>
 
-> **Current status:** initial desktop and ACP integration scaffold. The application source is present, but the first native build has not yet been verified on the target Mac. This is not a release-ready application.
+---
 
-## What exists in this starter
+## What is Miyori?
 
-- Tauri 2 desktop shell with React and TypeScript.
-- Miyori chat-first interface and local Goose connection status.
-- Rust-side Goose executable detection, including common macOS install locations and `GOOSE_BINARY` override.
-- Stable ACP v1 client using the official Rust SDK.
-- Streamed assistant text and agent activity events.
-- Workspace folder selection.
-- Stop/cancel request path.
-- Permission requests fail closed in this milestone. The UI reports them; approvals are not implemented yet.
-- Basic frontend and Rust unit tests.
+Miyori is a macOS-first AI companion desktop application built around the **Goose** agent runtime. It brings the companion experience, session workspace, and future character customization into one focused application, while Goose remains responsible for model execution, tools, and agent capabilities.
 
-## Product boundary
+The goal is not to build another model provider or fork an agent framework. The goal is to make the experience around an agent feel personal, understandable, and yours.
 
-- **Goose does the agent work.** Miyori launches `goose acp` and communicates through the documented Agent Client Protocol. We do not fork Goose or duplicate its model/tool runtime.
-- **Miyori owns the experience.** Chat UI, companion identity, character profiles, avatar presentation and Miyori-specific settings belong here.
-- **Local-first where practical.** No Miyori cloud service is required for the prototype. Cloud inference still sends data to the selected provider under that provider's terms.
-- **Tools are privileged.** ACP permission requests are cancelled until the approval interface is implemented. Never auto-approve operations to make a demo look seamless.
-- **No unlicensed bundled assets.** Users may import models and audio they have rights to use. Third-party licenses remain separate.
+**Miyori is in active pre-alpha development.** The current source includes a Goose ACP connection, persistent local sessions, streamed chat, activity events, and permission handling. A clean native build and real-provider smoke test on the target Apple Silicon Mac remain release gates. There are no stable release installers yet.
 
-## Architecture
+## The experience
 
-| Layer | Implementation | Responsibility |
-|---|---|---|
-| Desktop | Tauri 2 | Native app lifecycle and desktop APIs |
-| Frontend | React + TypeScript + Vite | Chat and companion interface |
-| Backend | Rust | Goose process discovery, ACP lifecycle and app commands |
-| Agent runtime | Goose via stable ACP v1 | Models, tools, extensions and sessions |
-| App events | Tauri events | Streamed text, updates and status |
-| Avatar runtime | Not integrated yet | Future Live2D / VRM renderer adapters |
-| App database | Not integrated yet | Future Miyori-owned profiles and memory |
+The product is being built around three connected surfaces:
 
-See [Architecture](docs/ARCHITECTURE.md), [Development](docs/DEVELOPMENT.md) and [Roadmap](docs/ROADMAP.md).
+| Surface | What it should do |
+|---|---|
+| **Companion library** | Find and switch between your companions with searchable identity cards, tags, and truthful status. |
+| **Companion profile** | See the companion's identity, personality, avatar, voice, and configuration in one place. |
+| **Conversation** | Use persistent sessions, readable agent activity, and explicit control over tool permissions. |
 
-## Prerequisites
+The library and profile editor are roadmap work, not finished features. The current application is focused on making the chat and Goose session foundation dependable first.
 
-- macOS with Xcode Command Line Tools.
+## What is implemented in the current source
+
+| Capability | Current state |
+|---|---|
+| Tauri 2 desktop shell | Implemented |
+| React + TypeScript interface | Implemented |
+| Rust backend and Goose executable discovery | Implemented |
+| Stable ACP v1 connection through the official Rust SDK | Implemented |
+| Reusable ACP connection and managed session state | Implemented in source |
+| SQLite-backed local session and transcript storage | Implemented in source |
+| Session creation, selection, listing, and closing | Implemented in source |
+| Streamed assistant text and agent activity events | Implemented in source |
+| Stop/cancel request path | Implemented in source |
+| Permission decisions using options supplied by the agent | Implemented in source |
+| Apple Silicon clean-install and real-provider verification | Still required |
+| Companion profiles and identity editor | Planned |
+| VRM / Live2D renderer | Planned; licensing and runtime evaluation required |
+| Voice, user-managed memory, and agent customization | Planned |
+
+“Implemented in source” does not mean every platform and provider combination has been verified. See the [roadmap](docs/ROADMAP.md) for the exact remaining checks.
+
+## Product principles
+
+- **Companion-first, agent-capable.** Personality and presentation belong to Miyori; agent execution belongs to Goose.
+- **Local-first where practical.** The current prototype does not require a Miyori-hosted account or cloud service. A selected cloud model provider still receives requests under that provider's own terms.
+- **Customization should be inspectable.** Companion profiles and Miyori-owned memory should be editable, exportable, and deletable.
+- **Permissions stay explicit.** Miyori must never auto-approve a tool request to make a demo feel smoother.
+- **Assets keep their licenses.** Import only models, voices, fonts, and artwork you have the right to use.
+- **Small vertical slices beat giant rewrites.** Stabilize one complete user journey before adding another subsystem.
+
+## How it works
+
+~~~mermaid
+flowchart LR
+  USER["You"] --> UI["Miyori desktop UI"]
+  UI --> IPC["Tauri commands and events"]
+  IPC --> RUST["Rust application backend"]
+  RUST --> ACP["Stable ACP v1"]
+  ACP --> GOOSE["Goose agent runtime"]
+  GOOSE --> MODEL["Configured model provider"]
+  GOOSE --> TOOLS["Tools and MCP extensions"]
+  RUST <--> DB[("Local SQLite data")]
+  GOOSE --> EVENTS["Assistant text, activity, permissions"]
+  EVENTS --> UI
+  UI -. future .-> PROFILE["Companion profiles"]
+  PROFILE -. future .-> AVATAR["VRM / Live2D renderer"]
+~~~
+
+**Ownership boundary**
+
+- **Goose:** model/provider execution, agent loop, tool execution, MCP extensions, and Goose session semantics.
+- **Miyori:** desktop lifecycle, interface, companion identity, profiles, user-facing settings, avatar presentation, and Miyori-owned memory.
+- **ACP:** the supported protocol boundary between the two. Miyori should not depend on undocumented Goose internals or write directly into Goose's private data stores.
+
+## Run Miyori on macOS
+
+### Requirements
+
+- macOS and Xcode Command Line Tools.
+- Apple Silicon is the first verification target.
 - Node.js 22 or later.
 - pnpm 10 or later.
-- The project-local Tauri CLI (installed by `pnpm install`).
-- Rust stable toolchain (`rustc` and `cargo`).
+- Rust stable toolchain.
 - Goose CLI installed and configured with a model provider.
 
-Check the environment:
+Check the tools already installed:
 
-```bash
+~~~bash
 xcode-select -p
-git --version
 node --version
 pnpm --version
 rustc --version
 cargo --version
 goose --version
-```
+~~~
 
-## Run Miyori locally
+### Start the desktop app
 
-On macOS, the bootstrap script installs frontend dependencies, creates the Rust lockfile if needed, detects Goose on `PATH`, and starts the desktop app:
+From the repository root:
 
-```bash
+~~~bash
 ./scripts/dev-mac.sh
-```
+~~~
 
-Or run the underlying commands manually:
+The helper checks prerequisites, installs the project-local JavaScript dependencies, creates the Rust lockfile if it is missing, detects Goose, and starts the Tauri development app. It does **not** install Goose or replace your Goose provider configuration.
 
-```bash
+If Goose is installed outside your normal PATH, provide the absolute executable path:
+
+~~~bash
+GOOSE_BINARY="/absolute/path/to/goose" ./scripts/dev-mac.sh
+~~~
+
+You can also run the build steps manually:
+
+~~~bash
 pnpm install
 cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
 pnpm tauri dev
-```
+~~~
 
-The first `pnpm install` creates `pnpm-lock.yaml`. Commit that lockfile before publishing or opening CI. Tauri compiles the Rust desktop backend during the first launch, so the initial build can take longer than later builds.
+The first native build compiles Rust dependencies and can take longer than later launches. If Goose is not installed, Miyori can still open, but agent chat will remain disconnected.
 
-In Miyori:
+### First conversation
 
-1. Confirm that the Goose status reads **Ready to connect**.
-2. Choose a working folder that Goose should use as its session directory.
-3. Send a short test prompt.
-4. Observe streamed output in the chat.
-5. Use the stop button to send an ACP cancellation notification.
+1. Confirm that the Goose status is available in the sidebar.
+2. Create a session and choose a workspace folder.
+3. Send a small prompt that does not need file or shell access.
+4. Watch the assistant response stream into the conversation.
+5. When Goose requests a tool permission, inspect the requested action and choose one of the options shown by the agent.
+6. Use the stop control to exercise cancellation.
 
-The current prototype creates a fresh Goose process and ACP session for each prompt, so previous turns are not yet included in Goose context. Multi-turn session persistence is the next integration task. Permission requests are cancelled until the approval UI is implemented. The selected folder is a working directory, not an operating-system sandbox.
+The selected workspace is a working directory, **not an operating-system sandbox**. Goose tools still run with the permissions of the Goose process.
 
-## Install or locate Goose
+## Development
 
-Miyori looks for `goose` on `PATH`, in common macOS install locations, and in `GOOSE_BINARY`. The override must be the absolute path to the native Goose executable, not a shell alias.
+Frontend checks:
 
-Install Goose using the [official installation instructions](https://github.com/aaif-goose/goose), then configure a provider using Goose's own setup flow. Miyori does not overwrite or manage your Goose credentials in this milestone.
+~~~bash
+pnpm test
+pnpm build
+~~~
 
-## Development commands
+Rust checks:
 
-```bash
-pnpm test       # frontend unit tests
-pnpm build      # TypeScript check and Vite production build
-pnpm tauri dev  # native desktop development mode
-```
+~~~bash
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+~~~
 
-Rust checks, on a machine with the Rust toolchain installed:
+Before opening a pull request, run the checks relevant to the files you changed and report the actual results. Do not claim a native smoke test unless the desktop app was built and exercised with a real Goose provider.
 
-```bash
-cd src-tauri
-cargo fmt --check
-cargo test
-cargo clippy --all-targets --all-features -- -D warnings
-```
+## Repository map
 
-## Repository layout
+~~~text
+miyori-ai/
+├── .github/                 GitHub workflows and contribution templates
+├── docs/
+│   ├── assets/              Project documentation artwork
+│   ├── ARCHITECTURE.md      Runtime and ownership boundaries
+│   ├── DEVELOPMENT.md       macOS setup and debugging
+│   └── ROADMAP.md           Milestones and verification gates
+├── scripts/
+│   └── dev-mac.sh           macOS development bootstrap
+├── src/
+│   ├── App.tsx              Main chat and session experience
+│   ├── styles.css           Visual system and layout
+│   └── lib/
+│       ├── chat.ts          Session, transcript, activity, and permission helpers
+│       └── types.ts         Frontend contracts
+└── src-tauri/
+    ├── migrations/          SQLite schema migrations
+    └── src/
+        ├── acp.rs           Goose discovery, ACP lifecycle, sessions, permissions
+        ├── db.rs            Local SQLite persistence
+        └── lib.rs           Tauri commands and application setup
+~~~
 
-```text
-.github/                 # GitHub templates and workflows
-src/                     # React + TypeScript frontend
-  components/             # shared UI components (grows as needed)
-  lib/                    # frontend helpers and contracts
-src-tauri/                # Tauri and Rust backend
-  capabilities/           # frontend command/plugin permissions
-  src/acp.rs              # Goose ACP integration
-  src/lib.rs              # Tauri command registration and app state
-tests/                   # frontend unit tests
-docs/                    # architecture, development and roadmap
-scripts/                 # repository utilities
-AGENTS.md                 # coding-agent guardrails
-```
+## Safety and privacy
 
-## Upstream projects
+- Never commit API keys, OAuth tokens, Goose configuration, local chat logs, or private memory.
+- Do not silently choose the home directory as a workspace.
+- Do not treat a selected workspace as a sandbox.
+- Permission prompts are a user-control boundary, not a replacement for OS-level isolation.
+- Permission requests time out and are cancelled rather than being approved by default.
+- Do not bundle third-party character models, voice samples, or artwork without checking their license and redistribution terms.
 
-- [Goose](https://github.com/aaif-goose/goose) — agent runtime. Miyori is an independent integration project, not an official Goose distribution.
-- [Agent Client Protocol Rust SDK](https://github.com/agentclientprotocol/rust-sdk) — stable ACP v1 client implementation.
-- [Tauri](https://v2.tauri.app/) — native desktop shell.
+## Roadmap
+
+The next milestone is not a marketplace or a sprawling multi-agent system. It is a dependable, verified companion foundation, followed by one customizable companion profile and its avatar.
+
+See [the development roadmap](docs/ROADMAP.md) for scope, exit criteria, and remaining verification work.
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull request. Keep contributions small, tested and tied to a clear milestone.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), and the [architecture guide](docs/ARCHITECTURE.md). Keep pull requests small, test behavior changes, and include genuine screenshots or recordings for UI changes when available.
+
+## Credits
+
+Miyori builds on the work of:
+
+- [Goose](https://github.com/block/goose) — agent runtime.
+- [Agent Client Protocol Rust SDK](https://github.com/agentclientprotocol/rust-sdk) — ACP client.
+- [Tauri](https://v2.tauri.app/) — desktop application framework.
+
+Each upstream dependency and imported asset keeps its own license. Miyori's MIT license does not override third-party terms.
