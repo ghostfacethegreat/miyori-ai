@@ -217,7 +217,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), and the [
 
 Miyori builds on the work of:
 
-- [Goose](https://github.com/block/goose) — agent runtime.
+- [Goose](https://github.com/aaif-goose/goose) — agent runtime.
 - [Agent Client Protocol Rust SDK](https://github.com/agentclientprotocol/rust-sdk) — ACP client.
 - [Tauri](https://v2.tauri.app/) — desktop application framework.
 
