@@ -1,19 +1,19 @@
 # macOS development setup
 
-The first target is an Apple Silicon Mac with 8 GB unified memory. The first milestone should not require a local model, avatar runtime, database or voice model.
+The first verification target is an Apple Silicon Mac with 8 GB unified memory. The core chat path should not require local model hosting, a voice model, or an avatar renderer.
 
 ## Prerequisites
 
 - macOS and Xcode Command Line Tools.
-- Git and GitHub CLI (`gh`) for publishing.
+- Git and GitHub CLI for repository work.
 - Node.js 22 or later.
 - pnpm 10 or later.
-- Rust stable toolchain (`rustc` and `cargo`).
-- Goose CLI installed and configured separately.
+- Rust stable toolchain.
+- Goose CLI installed and configured with a model provider.
 
-Check the environment:
+Check the current environment:
 
-```bash
+~~~bash
 xcode-select -p
 git --version
 gh --version
@@ -22,88 +22,90 @@ pnpm --version
 rustc --version
 cargo --version
 goose --version
-```
+~~~
 
 If Command Line Tools are missing:
 
-```bash
+~~~bash
 xcode-select --install
-```
+~~~
 
-Install a Rust stable toolchain using [rustup](https://rustup.rs/) if missing. Install pnpm using Corepack or the official pnpm installation instructions. Install only missing tools; do not reinstall Goose or overwrite its existing configuration just for Miyori.
+Install only missing tools. Do not reinstall Goose or overwrite its existing configuration just for Miyori.
 
 ## Start the app
 
-From the repository root, run the macOS bootstrap helper:
+From the repository root:
 
-```bash
+~~~bash
 ./scripts/dev-mac.sh
-```
+~~~
 
-It checks the Node/pnpm/Rust prerequisites, installs frontend dependencies, creates `src-tauri/Cargo.lock` if needed, discovers Goose on `PATH`, and starts Tauri. It does not install software globally or modify your Goose configuration. To run the steps manually: 
+The helper checks Node, pnpm, Rust, and Command Line Tools; installs project-local JavaScript dependencies; creates the Rust lockfile if it is missing; discovers Goose; and starts Tauri. It does not install Goose globally or modify the user's provider configuration.
 
-```bash
+To run the steps manually:
+
+~~~bash
 pnpm install
 cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
 pnpm tauri dev
-```
+~~~
 
-`pnpm install` installs the local Tauri CLI and creates `pnpm-lock.yaml`. Commit it before relying on reproducible CI installs. Generate the Rust lockfile with `cargo generate-lockfile --manifest-path src-tauri/Cargo.toml` before publishing the initial repository. The first Tauri build compiles Rust dependencies and may take a while.
+The first native build compiles Rust dependencies and can take longer than later launches.
 
-## Configure Goose
+If Goose is installed outside the process PATH, provide its absolute path:
 
-Install Goose using its [official repository and installation guide](https://github.com/aaif-goose/goose). Configure a provider with Goose's own setup command. Confirm the CLI works:
+~~~bash
+GOOSE_BINARY="/absolute/path/to/goose" ./scripts/dev-mac.sh
+~~~
 
-```bash
-goose --version
-```
+The application can open without Goose, but agent chat remains disconnected until Goose is installed and configured.
 
-Miyori checks `GOOSE_BINARY`, the current process `PATH`, `~/.local/bin/goose`, `~/.cargo/bin/goose`, `/opt/homebrew/bin/goose`, and `/usr/local/bin/goose`. macOS GUI apps often inherit a shorter PATH than Terminal. If Goose is installed elsewhere, set `GOOSE_BINARY` to the absolute executable path before launching Miyori.
+## Verify the first conversation
 
-`goose acp` is a long-running stdio protocol process, not an interactive shell. Miyori launches it itself. Do not type chat prompts into the raw ACP process and assume they are terminal commands.
+1. Confirm the Goose status is available in the sidebar.
+2. Create a session and select a narrow workspace folder.
+3. Send a small prompt that does not require tool access.
+4. Confirm streamed assistant text appears.
+5. Start a second turn in the same session and confirm context behaves as expected.
+6. When a permission request appears, inspect it and choose one of the offered options.
+7. Test rejection and the stop control.
+8. Close and reopen the app; check local session and transcript behavior.
+9. Repeat with a deliberately unavailable Goose path to verify the error message.
 
-## Current milestone behavior
-
-1. Confirm Goose is detected in the left sidebar.
-2. Select a working folder.
-3. Send a short test prompt.
-4. Watch streamed assistant text.
-5. Stop the request to exercise ACP cancellation.
-
-The current scaffold launches a new Goose process and new ACP session for each prompt. Permission requests are cancelled. The frontend reports this because the explicit approval surface is not implemented yet.
+A workspace is a working directory, not a security sandbox. Goose tools run with the local permissions of the Goose process.
 
 ## Commands
 
 Frontend:
 
-```bash
+~~~bash
 pnpm test
 pnpm build
-```
+~~~
 
 Rust:
 
-```bash
-cd src-tauri
-cargo fmt --check
-cargo test
-cargo clippy --all-targets --all-features -- -D warnings
-```
+~~~bash
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+~~~
 
-Native app:
+Run checks relevant to every change. Run all frontend and Rust checks before declaring a milestone complete. A real-provider integration test and a native UI smoke test must be reported separately from unit tests.
 
-```bash
-cd ..
-pnpm tauri dev
-```
+## Troubleshooting
 
-## Debugging
-
-- If Goose is not detected, run `which goose` in Terminal and use that absolute path as `GOOSE_BINARY`.
-- If Goose starts in Terminal but not from Miyori, check the GUI app's environment and the configured executable path.
-- Keep the selected workspace narrow. Goose tools run under the permissions/configuration of the Goose process; the folder selection is a session working directory, not a complete operating-system sandbox.
-- Never put provider keys in source code, frontend state, logs, screenshots, or Git commits.
+- **Goose is not detected:** run which goose and set GOOSE_BINARY to the absolute executable path.
+- **Goose starts in Terminal but not from the desktop app:** GUI apps can inherit a shorter PATH. Set GOOSE_BINARY explicitly.
+- **The provider is not configured:** verify Goose directly in Terminal using its own setup flow. Miyori does not replace Goose credential management.
+- **A permission prompt does not receive an answer:** the request may have expired or the session may have closed. Retry the prompt and check the visible error.
+- **A session does not resume after restart:** not every ACP agent advertises load/resume capability. Treat this as agent-specific; a stored ID does not guarantee remote history recovery.
+- **The selected workspace is inaccessible:** choose a folder the current user can read and write.
 
 ## Hardware constraints
 
-Use hosted inference or an existing configured provider for early tests. Do not require a local model to validate the ACP/UI integration. Keep Live2D/VRM optional and measure memory before enabling them by default.
+Use hosted inference or an already configured Goose provider for early testing. Keep the avatar renderer, speech recognition, and TTS optional until the core app is reliable. Measure startup time, CPU, and memory before enabling heavyweight runtimes by default.
+
+## Security reminders
+
+Never put provider keys in source code, frontend state, logs, screenshots, or Git commits. Never treat a selected workspace or permission dialog as a complete operating-system sandbox.
