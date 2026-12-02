@@ -1,73 +1,97 @@
-# Development roadmap
+# Miyori development roadmap
+
+This roadmap is milestone-based. Each phase should finish with a working user journey, tests, and updated documentation before the next area expands.
 
 ## M0 — Repository and engineering baseline
 
-- [x] Define Miyori / Goose ownership boundary.
-- [x] Add initial Tauri 2 + React + TypeScript scaffold.
-- [x] Add initial GitHub documentation, contribution rules and issue templates.
-- [x] Publish `ghostfacethegreat/miyori-ai`.
-- [x] Generate and commit `pnpm-lock.yaml` and `Cargo.lock` from the target Mac.
-- [x] Add CI after lockfiles exist.
+- [x] Establish the Miyori / Goose ownership boundary.
+- [x] Create the Tauri 2 + React + TypeScript + Rust application.
+- [x] Publish the repository and add contribution guidance.
+- [x] Add frontend and Rust dependency manifests and lockfiles.
+- [x] Add CI and security checks.
 
-**Exit:** public repository with reproducible dependency resolution and no secrets.
+**Exit:** a reproducible repository baseline with no committed secrets.
 
-## M1 — Goose ACP proof (in progress)
+## M1 — Reliable Goose ACP foundation
 
-- [x] Detect Goose executable and report actionable setup errors.
-- [x] Launch Goose in ACP mode as a child process using the official Rust ACP SDK.
-- [x] Initialize stable ACP v1 and create a session using an absolute workspace path.
-- [x] Send a prompt and stream assistant text events into the UI.
-- [x] Surface permission requests and fail closed by cancelling them.
-- [x] Send an ACP cancellation notification from the stop control.
-- [ ] Build and run on the target Apple Silicon Mac.
-- [ ] Confirm a real prompt round-trip with the user's configured Goose provider.
-- [ ] Verify process cleanup on completion, cancellation, app close and abnormal exit.
-- [ ] Add an integration test using a deterministic ACP test agent.
+**Implementation:** substantially present in source. **Verification:** still open.
 
-**Exit:** a reproducible native build that completes a real Goose request, streams text, cancels correctly, and never silently approves tool permissions.
+- [x] Detect the Goose executable and report actionable setup errors.
+- [x] Launch Goose in ACP mode using the official Rust SDK.
+- [x] Initialize stable ACP v1 and create sessions with an absolute workspace path.
+- [x] Stream assistant text and agent activity into the UI.
+- [x] Surface permission requests and reject unknown permission option IDs.
+- [x] Provide a cancellation path.
+- [ ] Build and run a clean development install on the target Apple Silicon Mac.
+- [ ] Complete a real prompt round-trip with the configured Goose provider.
+- [ ] Verify process cleanup after completion, cancellation, app close, and abnormal exit.
+- [ ] Add a deterministic ACP integration test that exercises the app/backend boundary.
 
-## M2 — Persistent companion chat (in progress)
+**Exit:** a repeatable native build that completes a real request, streams output, handles permission choices safely, cancels correctly, and shuts down cleanly.
 
-- [ ] Keep a Goose ACP connection alive while Miyori is open.
-- [ ] Support multiple turns within one session.
-- [ ] Save and resume supported Goose session IDs.
-- [ ] Add session list / new session / close session flows.
-- [ ] Add a real permission approval dialog with explicit allow-once, allow-always and reject choices supported by the agent.
-- [ ] Show tool execution status and recoverable errors.
+## M2 — Persistent companion chat
 
-**Exit:** an interactive multi-turn chat with visible, user-controlled tool permissions.
+**Implementation:** present in the current source. **Verification and edge cases:** remain active work.
 
-## M3 — Companion identity and avatar spike
+- [x] Add local SQLite persistence and migrations for sessions and UI transcripts.
+- [x] Keep an ACP connection available for the app lifetime.
+- [x] Track Miyori sessions and their Goose session IDs.
+- [x] Add create, list, select, and close session flows.
+- [x] Load or resume Goose sessions when the agent advertises the corresponding ACP capability.
+- [x] Keep a live session when the agent does not advertise reload/resume support.
+- [x] Add permission decisions based on options provided by the agent.
+- [x] Cancel pending permission requests on timeout or application shutdown.
+- [x] Show agent activity and recoverable error messages.
+- [ ] Verify restart behavior against Goose versions/providers that support session load or resume.
+- [ ] Add deterministic tests for multi-turn behavior, permission timeout, cancellation, and abnormal process exit.
+- [ ] Verify that local transcripts and agent-side history remain consistent after failures.
 
-- [ ] Define a versioned companion profile format.
-- [ ] Let users edit a companion name and persona.
-- [ ] Prototype a renderer adapter with the placeholder first.
-- [ ] Compare Live2D and VRM rendering options and their commercial redistribution terms.
-- [ ] Import a local user-owned model without bundling copyrighted character assets.
+**Exit:** a multi-turn chat that can be reopened safely, handles agent capabilities honestly, and gives the user clear control over tool requests.
 
-**Exit:** one custom companion profile can be selected and displayed without breaking the chat path.
+## M3 — Companion identity and profile experience
 
-## M4 — Customization and local data
+- [ ] Define a versioned, documented companion profile format.
+- [ ] Build a searchable local companion library with clear identity cards.
+- [ ] Add a companion profile view for name, tagline, description, personality, tags, and configuration.
+- [ ] Create and edit a companion without manually editing source files.
+- [ ] Connect a selected companion profile to a chat session.
+- [ ] Keep profile data separate from Goose provider credentials and private agent configuration.
+- [ ] Add import/export and validation for profile files.
 
-- [ ] Multiple companion profiles.
-- [ ] Agent profile creation and supported Goose configuration mapping.
-- [ ] Provider setup and configuration surfaces.
-- [ ] User-inspectable memory with edit/export/delete controls.
-- [ ] Skill catalog with explicit install and permission boundaries.
-- [ ] SQLite schema and migrations only after the data model is approved.
+**Exit:** a user can create, edit, select, export, and use one companion profile without breaking existing sessions.
 
-**Exit:** customization is persistent, inspectable and reversible.
+## M4 — Avatar, voice, and inspectable customization
+
+- [ ] Prototype a renderer adapter with a deliberately small API.
+- [ ] Evaluate VRM first as an importable avatar format; compare Live2D only after SDK and redistribution terms are reviewed.
+- [ ] Import user-owned avatar files without bundling copyrighted characters.
+- [ ] Add explicit voice-provider configuration and clear fallback/error behavior.
+- [ ] Add user-inspectable Miyori memory with edit, export, and delete controls.
+- [ ] Expose supported Goose agent/provider configuration without writing undocumented Goose internals.
+- [ ] Add a skill catalog with explicit install, provenance, and permission boundaries.
+
+**Exit:** one companion can be personalized visually and behaviorally, with data ownership and permissions visible to the user.
 
 ## M5 — macOS preview
 
-- [ ] Onboarding and diagnostics.
-- [ ] Automated tests and clean-install validation.
-- [ ] Accessibility and keyboard navigation.
-- [ ] Dependency and license audit.
-- [ ] Code-signing/notarization plan and reproducible release workflow.
+- [ ] Finish onboarding and diagnostics.
+- [ ] Run clean-install validation on the supported macOS target.
+- [ ] Complete accessibility and keyboard-navigation review.
+- [ ] Complete dependency, model, font, voice, and asset license review.
+- [ ] Define code-signing, notarization, and reproducible release workflows.
+- [ ] Publish a preview with known limitations and installation instructions.
 
-**Exit:** a documented preview build with known limitations. App Store submission is a separate decision, not a guaranteed result.
+**Exit:** a documented macOS preview with reproducible builds and a clear support boundary.
 
-## Not in the first preview
+## Explicitly out of scope for the first preview
 
-No marketplace, mobile app, multi-agent orchestration framework, arbitrary downloaded executable plugins, cloud sync, local model hosting, or custom model training. Revisit these after the single-companion Goose flow is stable.
+Do not start these until the single-companion experience is stable:
+
+- Public social feed, public character marketplace, or popularity/ranking system.
+- Cloud account system or cross-device sync.
+- Multi-agent orchestration framework.
+- Arbitrary downloaded executable plugins.
+- Built-in local model hosting or model training.
+- Mobile clients.
+
+Revisit these only when a working user journey demonstrates a real need.
