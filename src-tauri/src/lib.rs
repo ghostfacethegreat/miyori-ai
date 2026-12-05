@@ -77,6 +77,39 @@ fn resolve_permission(
     acp::resolve_permission(Arc::clone(&state), request_id, option_id)
 }
 
+
+#[tauri::command]
+async fn list_companion_profiles(
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<Vec<acp::CompanionProfile>, String> {
+    acp::list_companion_profiles(Arc::clone(&state)).await
+}
+
+#[tauri::command]
+async fn create_companion_profile(
+    state: tauri::State<'_, Arc<AppState>>,
+    profile: acp::CompanionProfileInput,
+) -> Result<acp::CompanionProfile, String> {
+    acp::create_companion_profile(Arc::clone(&state), profile).await
+}
+
+#[tauri::command]
+async fn update_companion_profile(
+    state: tauri::State<'_, Arc<AppState>>,
+    profile_id: String,
+    profile: acp::CompanionProfileInput,
+) -> Result<acp::CompanionProfile, String> {
+    acp::update_companion_profile(Arc::clone(&state), profile_id, profile).await
+}
+
+#[tauri::command]
+async fn delete_companion_profile(
+    state: tauri::State<'_, Arc<AppState>>,
+    profile_id: String,
+) -> Result<(), String> {
+    acp::delete_companion_profile(Arc::clone(&state), profile_id).await
+}
+
 pub fn run() {
     let app_state = Arc::new(AppState::default());
 
@@ -116,7 +149,11 @@ pub fn run() {
             get_messages,
             run_prompt,
             cancel_prompt,
-            resolve_permission
+            resolve_permission,
+            list_companion_profiles,
+            create_companion_profile,
+            update_companion_profile,
+            delete_companion_profile
         ])
         .build(tauri::generate_context!())
         .expect("error while building Miyori")
