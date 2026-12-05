@@ -27,10 +27,10 @@ Do not follow older comments or documentation that describe the project as only 
 Build a private companion experience with three connected surfaces:
 
 1. **Companion library:** searchable local cards with name, avatar, tagline, tags, and truthful status.
-2. **Companion profile:** identity, personality, avatar, voice, and supported configuration in one inspectable view.
-3. **Conversation:** reliable sessions, clear activity, accessible streaming, and explicit permission decisions.
+2. **Companion profile:** identity, personality, avatar, voice, and supported configuration in one inspectable view. A selected companion's identity and personality are included as user-context in each chat prompt.
+3. **Conversation:** reliable remote-first sessions, clear activity, accessible streaming, and explicit permission decisions.
 
-Use discoverability, identity cards, profile detail, and progressive customization as product inspiration. Do not copy Character.AI branding, assets, private code, or public engagement mechanics. Miyori's first preview is local-first; do not invent follower counts, chat counts, trending rankings, or a social feed.
+Use discoverability, identity cards, profile detail, and progressive customization as product inspiration. Do not copy Character.AI branding, assets, private code, or public engagement mechanics. Miyori's first preview is cloud-connected by default: the desktop client connects to a hosted or self-managed Goose ACP runtime. Local Goose is an explicit opt-in alternative, not the default product direction. Do not invent follower counts, chat counts, trending rankings, or a social feed.
 
 Use the engineering lesson from small companion projects: keep agent execution, profile configuration, voice, and avatar rendering behind clear boundaries. Apply that principle to the existing Rust/Tauri/React stack; do not introduce Python or replace the current stack.
 
@@ -60,7 +60,7 @@ Use the engineering lesson from small companion projects: keep agent execution, 
 
 ## Performance constraints
 
-The first verification target is an Apple Silicon Mac with 8 GB unified memory. Keep the application responsive and avoid requiring local model hosting, large model downloads, or an always-on avatar renderer for the core chat path. Measure memory and startup cost before adding heavyweight runtimes.
+The first verification target is an Apple Silicon Mac with 8 GB unified memory. Keep the application responsive and avoid requiring local model hosting, large model downloads, or an always-on avatar renderer for the core chat path. Remote Goose is the default; local Goose is optional. Measure memory and startup cost before adding heavyweight runtimes.
 
 ## Definition of done
 

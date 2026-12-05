@@ -9,7 +9,7 @@ The first verification target is an Apple Silicon Mac with 8 GB unified memory. 
 - Node.js 22 or later.
 - pnpm 10 or later.
 - Rust stable toolchain.
-- Goose CLI installed and configured with a model provider.
+- A reachable Goose ACP server for the default remote mode. Local Goose is only required when explicitly switching to local runtime mode.
 
 Check the current environment:
 
@@ -21,6 +21,7 @@ node --version
 pnpm --version
 rustc --version
 cargo --version
+# Only required for the optional local runtime:
 goose --version
 ~~~
 
@@ -40,7 +41,7 @@ From the repository root:
 ./scripts/dev-mac.sh
 ~~~
 
-The helper checks Node, pnpm, Rust, and Command Line Tools; installs project-local JavaScript dependencies; creates the Rust lockfile if it is missing; discovers Goose; and starts Tauri. It does not install Goose globally or modify the user's provider configuration.
+The helper checks Node, pnpm, Rust, and Command Line Tools; installs project-local JavaScript dependencies; creates the Rust lockfile if it is missing; and starts Tauri. It does not install Goose globally or modify the user's provider configuration. Configure the remote ACP endpoint in Miyori Settings; the app does not host the agent server.
 
 To run the steps manually:
 
@@ -52,27 +53,73 @@ pnpm tauri dev
 
 The first native build compiles Rust dependencies and can take longer than later launches.
 
-If Goose is installed outside the process PATH, provide its absolute path:
+For local runtime mode only, if Goose is installed outside the process PATH, provide its absolute path:
 
 ~~~bash
 GOOSE_BINARY="/absolute/path/to/goose" ./scripts/dev-mac.sh
 ~~~
 
-The application can open without Goose, but agent chat remains disconnected until Goose is installed and configured.
+In cloud-connected mode, agent chat works through the configured remote ACP server and does not need a local Goose binary. Local mode requires Goose to be installed and configured.
+
+
+## Remote Goose server
+
+Miyori's default runtime connects to a Goose server using the supported ACP HTTP/WebSocket transport. Follow the official [Goose ACP server guide](https://github.com/aaif-goose/goose/blob/main/documentation/docs/gdk/acp/index.md) to run the server and enable its shared-secret authentication.
+
+- Expose the endpoint only through HTTPS/WSS with a valid TLS certificate.
+- Configure a strong server secret out of band; never paste it into a URL or commit it to this repository.
+- Enter the base URL, secret, and an absolute workspace path in Miyori Settings. The secret is kept in the OS credential store and is not returned to the UI.
+- The workspace path is on the server. Make sure the remote Goose process can read and write it.
+- Changing the endpoint or switching between remote and local mode resets saved remote session identifiers. The transcript stays in Miyori's local database. Restart Miyori after changing the runtime.
+
+Miyori currently connects to a Goose server you control or a hosted provider. It does not provision or operate a first-party Miyori cloud runtime. Miyori itself is free; a hosted Goose server or selected model provider may charge separately. Use a local Goose runtime or a self-managed server to avoid a hosted-runtime bill, while checking any model provider's own pricing.
+
+## Free built-in speech
+
+Assistant replies use macOS's built-in Speech Synthesis Manager through the native /usr/bin/say service. No API key, provider account, cloud request, or Miyori credit is required. Speech runs locally and can be stopped from the reply control.
+
+## Optional neural voice
+
+ElevenLabs is an optional add-on, not a requirement for speaking replies.
+
+1. Create an ElevenLabs API key in your own account only if you choose the neural voice test.
+2. Open Miyori Settings and enter the API key, a voice ID from your account, and a supported speech model.
+3. Save the settings. The API key is stored in the OS credential store; only the voice ID/model are kept in ordinary app settings.
+4. Use Test voice to send the sample text to ElevenLabs. Miyori asks for confirmation first, and the request consumes credits from your provider account.
+
+Miyori does not purchase credits or clone voices. The free system voice remains available without ElevenLabs. Neural speech is subject to the provider's data-retention policy and currently plays after the completed audio response has downloaded rather than progressively streaming chunks.
+
+## Import an existing VRM (free)
+
+1. Open VRM Studio.
+2. Choose Import a VRM file and select a .vrm file already on your Mac.
+3. Miyori validates the GLB container and copies the file into its local app-data avatars folder.
+
+This path does not need an API key, upload the avatar, or use any provider credits.
+
+## Optional in-app image-to-VRM generation
+
+1. Create a Riggle API key in the provider's developer account and purchase API tokens there if you choose to use the service.
+2. Open **VRM Studio**, save the Riggle key, and check the displayed account balance.
+3. Select one PNG/JPG reference image of a single full-body humanoid character, standing and facing forward, with arms visible. Maximum image size is 20 MB.
+4. Confirm the explicit generation dialog. The current provider charge is 25 API tokens per image. Riggle has no free API-token tier; Miyori never purchases token packs.
+5. Keep VRM Studio open while it polls the conversion. On success, the VRM 1.0 file and expression-preview video (when available) are saved under Miyori's app-data avatars folder.
+
+This generator is optional. You can skip it and import an existing VRM for free as described above. The generator accepts an image, not a text prompt. Only the selected image is uploaded, and only after you confirm the paid conversion. Failed conversions are reported with the provider's refund status. The current app includes the conversion workflow and expression-video preview; an interactive 3D viewport and direct companion-profile assignment are still under development.
 
 ## Verify the first conversation
 
-1. Confirm the Goose status is available in the sidebar.
-2. Create a session and select a narrow workspace folder.
-3. Send a small prompt that does not require tool access.
-4. Confirm streamed assistant text appears.
-5. Start a second turn in the same session and confirm context behaves as expected.
-6. When a permission request appears, inspect it and choose one of the offered options.
-7. Test rejection and the stop control.
-8. Close and reopen the app; check local session and transcript behavior.
-9. Repeat with a deliberately unavailable Goose path to verify the error message.
+1. Open Settings and enter a remote ACP base URL, the Goose server secret, and an absolute workspace path that exists on the server.
+2. Use HTTPS or WSS for any non-local endpoint. The client appends the standard /acp path when needed.
+3. Confirm that the remote runtime status is ready.
+4. Create a session and confirm that the displayed workspace path is on the remote server, not the Mac.
+5. Send a prompt that does not require tool access and verify streamed text.
+6. Test a second turn, agent permission prompts, rejection, and cancellation.
+7. Restart Miyori and verify the app reconnects while local UI transcripts remain available.
+8. Switch to local Goose only when deliberately testing the local mode.
+9. Test an invalid endpoint and invalid secret; errors must not reveal the saved secret.
 
-A workspace is a working directory, not a security sandbox. Goose tools run with the local permissions of the Goose process.
+A remote workspace is a server-side working directory, not a sandbox created by Miyori. Remote Goose tools execute with the permissions and isolation policy of the agent server. Only connect to a server you control or trust.
 
 ## Commands
 
@@ -95,16 +142,19 @@ Run checks relevant to every change. Run all frontend and Rust checks before dec
 
 ## Troubleshooting
 
-- **Goose is not detected:** run which goose and set GOOSE_BINARY to the absolute executable path.
+- **Remote agent is not configured:** open Settings and enter the server's public HTTPS/WSS ACP URL, shared secret, and remote workspace path.
+- **Remote connection is rejected:** verify the server secret, TLS certificate, server reachability, and ACP endpoint path. Do not put secrets in URL query strings.
+- **Remote workspace is missing:** the path must exist on the agent server and be accessible to the Goose process.
+- **Local Goose is not detected:** run which goose and set GOOSE_BINARY to the absolute executable path.
 - **Goose starts in Terminal but not from the desktop app:** GUI apps can inherit a shorter PATH. Set GOOSE_BINARY explicitly.
-- **The provider is not configured:** verify Goose directly in Terminal using its own setup flow. Miyori does not replace Goose credential management.
+- **The provider is not configured:** verify the selected Goose server's provider setup using its own administrative flow. Miyori does not replace server credential management.
 - **A permission prompt does not receive an answer:** the request may have expired or the session may have closed. Retry the prompt and check the visible error.
 - **A session does not resume after restart:** not every ACP agent advertises load/resume capability. Treat this as agent-specific; a stored ID does not guarantee remote history recovery.
 - **The selected workspace is inaccessible:** choose a folder the current user can read and write.
 
 ## Hardware constraints
 
-Use hosted inference or an already configured Goose provider for early testing. Keep the avatar renderer, speech recognition, and TTS optional until the core app is reliable. Measure startup time, CPU, and memory before enabling heavyweight runtimes by default.
+Use a remote Goose server for the default test path; no local model hosting is needed. Keep voice synthesis and VRM generation independently switchable. The image-to-VRM conversion runs in the cloud; a live 3D renderer is a separate milestone. Measure startup time, CPU, and memory before enabling heavyweight avatar runtimes by default.
 
 ## Security reminders
 

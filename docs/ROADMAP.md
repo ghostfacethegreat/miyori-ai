@@ -12,22 +12,30 @@ This roadmap is milestone-based. Each phase should finish with a working user jo
 
 **Exit:** a reproducible repository baseline with no committed secrets.
 
-## M1 — Reliable Goose ACP foundation
+## M1 — Cloud-connected agent runtime
 
-**Implementation:** substantially present in source. **Verification:** still open.
+**Implementation:** remote transport, settings, and the in-app handshake test are implemented. **Verification:** current CI passes; real remote-server smoke tests remain open.
 
-- [x] Detect the Goose executable and report actionable setup errors.
-- [x] Launch Goose in ACP mode using the official Rust SDK.
-- [x] Initialize stable ACP v1 and create sessions with an absolute workspace path.
+- [x] Make remote ACP the default runtime mode.
+- [x] Add authenticated HTTP/SSE and WebSocket transport through the official Rust ACP SDK.
+- [x] Store the remote shared secret in the OS credential store; never return it to the frontend.
+- [x] Require HTTPS/WSS for non-local endpoints; allow plain HTTP/WS only for localhost development.
+- [x] Store a remote workspace path separately from a local filesystem picker.
+- [x] Keep local Goose stdio as an explicit opt-in runtime.
+- [x] Reset agent session references when the runtime endpoint changes while preserving Miyori chat transcripts.
+- [ ] Add connection diagnostics and actionable remote-auth/network errors.
+- [x] Add an in-app ACP handshake test for remote or optional local runtime.
+- [ ] Test against a real hosted Goose ACP endpoint and a deliberately invalid secret.
+- [ ] Verify WebSocket and HTTP/SSE connection behavior in the native app.
 - [x] Stream assistant text and agent activity into the UI.
 - [x] Surface permission requests and reject unknown permission option IDs.
 - [x] Provide a cancellation path.
 - [ ] Build and run a clean development install on the target Apple Silicon Mac.
-- [ ] Complete a real prompt round-trip with the configured Goose provider.
-- [ ] Verify process cleanup after completion, cancellation, app close, and abnormal exit.
-- [ ] Add a deterministic ACP integration test that exercises the app/backend boundary.
+- [ ] Complete a real remote prompt round-trip with a configured Goose provider.
+- [ ] Verify local stdio fallback and process cleanup after completion, cancellation, app close, and abnormal exit.
+- [ ] Add deterministic ACP integration tests for remote and local transports.
 
-**Exit:** a repeatable native build that completes a real request, streams output, handles permission choices safely, cancels correctly, and shuts down cleanly.
+**Exit:** a repeatable native build that connects to a remote server by default, completes a real request, streams output, handles permission choices safely, cancels correctly, and shuts down cleanly.
 
 ## M2 — Persistent companion chat
 
@@ -57,28 +65,53 @@ This roadmap is milestone-based. Each phase should finish with a working user jo
 - [x] Add a searchable local companion library with create, edit, and delete flows.
 - [x] Add JSON profile import/export and backend validation.
 - [x] Keep profile records separate from Goose provider credentials and private agent configuration.
-- [ ] Associate the selected profile with a conversation/session and restore that selection on restart.
-- [ ] Map supported profile instructions into Goose through a documented session/configuration surface, with an explicit preview of what will be sent.
+- [x] Persist one active companion preference in Miyori app settings and restore it on launch.
+- [x] Include the selected profile's identity and personality as a clearly delimited user-context block in every outgoing ACP prompt.
+- [ ] Add per-session profile selection and restore each session's companion independently.
+- [ ] Map supported companion instructions through a documented higher-level ACP/session configuration surface if the protocol/agent supports it.
 - [ ] Add native Apple Silicon verification for profile CRUD, migration, import/export, and app restart.
 - [ ] Add avatar asset picking/validation after a renderer format is selected.
 
-**Current limitation:** this slice stores identity metadata only. It does not yet change Goose's system instructions, model/provider configuration, permissions, avatar rendering, or voice playback. The UI states this directly.
+**Current behavior:** the active companion's name, tagline, description, personality notes, and tags are included with each outgoing prompt as user-context. This is not a system prompt and does not change model/provider configuration, tool availability, or permissions. Selection is currently global across chat sessions. Per-session selection, avatar rendering, and per-profile voice binding remain open. The global voice provider and image-to-VRM generator are separate app-level integrations; per-profile voice selection and live avatar rendering remain open.
 
 **Exit:** a user can create, edit, select, export, and use a companion profile in a chat session without exposing credentials or changing agent permissions.
 
-## M4 — Avatar, voice, and inspectable customization
+## M4 — Voice, VRM Avatar Studio, and companion identity
 
-- [ ] Prototype a renderer adapter with a deliberately small API.
-- [ ] Evaluate VRM first as an importable avatar format; compare Live2D only after SDK and redistribution terms are reviewed.
-- [ ] Import user-owned avatar files without bundling copyrighted characters.
-- [ ] Add explicit voice-provider configuration and clear fallback/error behavior.
-- [ ] Add user-inspectable Miyori memory with edit, export, and delete controls.
-- [ ] Expose supported Goose agent/provider configuration without writing undocumented Goose internals.
-- [ ] Add a skill catalog with explicit install, provenance, and permission boundaries.
+**Code status:** free built-in speech and local VRM import are implemented. Optional paid-provider integrations are also implemented. Current CI passes; real provider verification for the optional paid integrations remains pending.
 
-**Exit:** one companion can be personalized visually and behaviorally, with data ownership and permissions visible to the user.
+- [ ] Connect selected companion profiles to sessions and map personality instructions through documented ACP/session configuration APIs.
+- [x] Add built-in system speech as the free default for assistant replies; it requires no API key and sends no text to a cloud speech provider.
+- [x] Keep ElevenLabs neural voice as an optional add-on using the user's own account, keyring storage, voice ID/model selection, and explicit provider-credit confirmation.
+- [ ] Add progressive audio streaming and optional voice design; ElevenLabs playback currently waits for the completed audio response.
+- [x] Add local import of existing VRM files into Miyori's avatar directory without a provider account, upload, or credits.
+- [x] Add an optional Riggle image-to-VRM workflow with account token balance, input validation, and explicit per-generation cost confirmation.
+- [x] Download generated VRM 1.0 files and the provider's expression-preview video into Miyori's app-data avatar directory.
+- [ ] Add a live interactive 3D VRM viewport with orbit controls, expression controls, material/color customization, and direct avatar assignment to companion profiles.
+- [ ] Add an avatar adapter for chat speaking state, idle animation, expressions, and companion selection.
+- [ ] Add inspectable Miyori memory with edit, export, and delete controls.
+- [ ] Expose supported agent/provider settings without writing undocumented Goose internals.
+- [ ] Add skills with explicit provenance, install review, and permission boundaries.
 
-## M5 — macOS preview
+**Cost boundary:** Miyori has no subscription, mandatory token system, or paid feature gate. Built-in system speech and local VRM import are the free defaults. Riggle image-to-VRM generation is optional, uses 25 API tokens per image at the current provider rate, and has no free API-token tier. ElevenLabs neural speech is optional and billed by the user's own account. Remote Goose hosting and model providers may also set their own prices. Miyori never buys credits or makes purchases.
+
+**Exit:** a companion can be used with free system speech and a locally imported VRM without paid provider credentials. Optional paid voice and image generation must remain clearly separated and opt-in.
+
+## M5 — First-party Miyori cloud service (separate infrastructure milestone)
+
+The current remote connection can use a Goose server the user controls or a hosted provider. Miyori does **not** yet operate its own cloud fleet. A first-party service requires more than a URL field:
+
+- [ ] Design authenticated user accounts and device/session authorization.
+- [ ] Provision isolated per-user agent runtimes and workspaces; never share filesystem or credentials between tenants.
+- [ ] Add server-side secret management, provider credential handling, and rotation.
+- [ ] Add durable cloud session storage and explicit transcript sync/export/delete controls.
+- [ ] Add quotas, abuse prevention, spend limits, billing disclosure, and user-visible usage accounting.
+- [ ] Deploy, monitor, back up, and incident-test the service.
+- [ ] Threat-model remote tool execution and verify sandbox/isolation boundaries independently.
+
+**Exit:** an independently deployed and security-reviewed Miyori Cloud service, not just a desktop client pointing at someone else's Goose server.
+
+## M6 — macOS preview
 
 - [ ] Finish onboarding and diagnostics.
 - [ ] Run clean-install validation on the supported macOS target.
@@ -94,8 +127,7 @@ This roadmap is milestone-based. Each phase should finish with a working user jo
 Do not start these until the single-companion experience is stable:
 
 - Public social feed, public character marketplace, or popularity/ranking system.
-- Cloud account system or cross-device sync.
-- Multi-agent orchestration framework.
+- Multi-agent orchestration beyond the first reliable agent workflow.
 - Arbitrary downloaded executable plugins.
 - Built-in local model hosting or model training.
 - Mobile clients.

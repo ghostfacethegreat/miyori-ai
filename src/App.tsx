@@ -3,11 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import CompanionLibrary from "./components/CompanionLibrary";
+import AgentSettingsModal from "./components/AgentSettingsModal";
+import VrmStudio from "./components/VrmStudio";
 import {
   Activity,
   ArrowUp,
   AudioLines,
   Bot,
+  Box,
   ChevronDown,
   CircleHelp,
   Command,
@@ -23,6 +26,7 @@ import {
   Sparkles,
   Square,
   WandSparkles,
+  Volume2,
   X,
 } from "lucide-react";
 import {
@@ -61,6 +65,8 @@ import type {
   SessionSummary,
   SessionUpdatedPayload,
   StreamPayload,
+  AgentRuntimeSettings,
+  CompanionProfile,
 } from "./lib/types";
 
 export default function App() {
@@ -79,7 +85,12 @@ export default function App() {
   const [permissionRequest, setPermissionRequest] = useState<ActivePermissionRequest | null>(null);
   const [resolvingPermission, setResolvingPermission] = useState(false);
   const [showCompanionLibrary, setShowCompanionLibrary] = useState(false);
-
+  const [showAgentSettings, setShowAgentSettings] = useState(false);
+  const [showVrmStudio, setShowVrmStudio] = useState(false);
+  const [agentSettings, setAgentSettings] = useState<AgentRuntimeSettings | null>(null);
+  const [activeCompanion, setActiveCompanion] = useState<CompanionProfile | null>(null);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const activeSpeechIdRef = useRef<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const runningIdRef = useRef<string | null>(null);
   const sessionsRef = useRef<SessionSummary[]>([]);
@@ -97,16 +108,45 @@ export default function App() {
     transcriptsRef.current = transcripts;
   }, [transcripts]);
 
+  const refreshActiveCompanion = useCallback(async () => {
+    const profile = await invoke<CompanionProfile | null>("get_active_companion_profile");
+    setActiveCompanion(profile);
+  }, []);
+
+  const useCompanion = async (profile: CompanionProfile | null) => {
+    try {
+      const selected = await invoke<CompanionProfile | null>("set_active_companion_profile", {
+        profileId: profile?.id ?? null,
+      });
+      setActiveCompanion(selected);
+      setShowCompanionLibrary(false);
+      setNotice(
+        selected
+          ? `${selected.name} is now your active companion. Their profile context will accompany each message.`
+          : "Companion personalization is off. New messages will use the prompt you write.",
+      );
+    } catch (error) {
+      setNotice(`Could not update the active companion: ${errorMessage(error)}`);
+    }
+  };
+
   const refreshGoose = useCallback(async () => {
     try {
-      const result = await invoke<GooseStatus>("detect_goose");
-      setGoose(result);
+      const [status, settings] = await Promise.all([
+        invoke<GooseStatus>("detect_goose"),
+        invoke<AgentRuntimeSettings>("get_agent_settings"),
+      ]);
+      setGoose(status);
+      setAgentSettings(settings);
     } catch (error) {
       setGoose({
         available: false,
         executablePath: null,
         version: null,
         message: errorMessage(error),
+        mode: "remote",
+        endpoint: null,
+        workspace: "/workspace",
       });
     }
   }, []);
@@ -180,6 +220,9 @@ export default function App() {
   useEffect(() => {
     void refreshGoose();
     void refreshSessions();
+    void refreshActiveCompanion().catch((error: unknown) => {
+      setNotice(`Could not load the active companion: ${errorMessage(error)}`);
+    });
 
     let disposed = false;
     const unlisteners: Array<() => void> = [];
@@ -277,31 +320,85 @@ export default function App() {
       disposed = true;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [completeRun, recordActivity, refreshGoose, refreshSessions]);
+  }, [completeRun, recordActivity, refreshActiveCompanion, refreshGoose, refreshSessions]);
 
   useEffect(() => {
     if (permissionRequest) permissionDialogRef.current?.focus();
   }, [permissionRequest]);
 
-  const createSession = async () => {
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void listen<{ speechId: string }>("miyori:system_speech_finished", (event) => {
+      if (activeSpeechIdRef.current === event.payload.speechId) {
+        activeSpeechIdRef.current = null;
+        setSpeakingMessageId(null);
+      }
+    }).then((stop) => {
+      if (active) unlisten = stop;
+      else stop();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+      void invoke("stop_system_speech").catch(() => undefined);
+    };
+  }, []);
+
+  const speakMessage = async (message: ChatMessage) => {
+    if (!message.content.trim()) return;
     try {
-      const selected = await open({
-        directory: true,
-        multiple: false,
-        title: "Choose a workspace for a new Miyori session",
-      });
-      if (typeof selected !== "string" || !selected.trim()) return;
-      if (!isAbsoluteWorkspace(selected)) {
-        setNotice("Choose an absolute folder path for the new session.");
+      if (speakingMessageId === message.id) {
+        await invoke("stop_system_speech");
+        activeSpeechIdRef.current = null;
+        setSpeakingMessageId(null);
         return;
       }
+      const speechId = crypto.randomUUID();
+      activeSpeechIdRef.current = speechId;
+      setSpeakingMessageId(message.id);
+      await invoke("speak_system_text", { speechId, text: message.content });
+    } catch (error) {
+      activeSpeechIdRef.current = null;
+      setSpeakingMessageId(null);
+      setNotice("Could not start the built-in system voice: " + errorMessage(error));
+    }
+  };
+
+  const createSession = async () => {
+    try {
       if (!goose?.available) {
-        setNotice(goose?.message ?? "Goose was not found. Install it or set GOOSE_BINARY before creating a session.");
+        setNotice(
+          goose?.message ??
+            "Connect a remote Goose server to start cloud chat. Local Goose is an optional runtime in Settings.",
+        );
+        setShowAgentSettings(true);
         return;
       }
 
+      let workspace = "";
+      if (goose.mode === "remote") {
+        workspace = (agentSettings?.workspace || goose.workspace || "/workspace").trim();
+        if (!workspace.startsWith("/")) {
+          setNotice("The remote workspace must be an absolute path on the agent server. Update it in Settings.");
+          return;
+        }
+      } else {
+        const selected = await open({
+          directory: true,
+          multiple: false,
+          title: "Choose a local workspace for a new Miyori session",
+        });
+        if (typeof selected !== "string" || !selected.trim()) return;
+        if (!isAbsoluteWorkspace(selected)) {
+          setNotice("Choose an absolute folder path for the new session.");
+          return;
+        }
+        workspace = selected.trim();
+      }
+
       setLoadingSessions(true);
-      const raw = await invoke<unknown>("create_session", { workspace: selected.trim() });
+      const raw = await invoke<unknown>("create_session", { workspace });
       const session = normalizeSession(raw);
       if (!session) throw new Error("The backend did not return a session summary");
 
@@ -467,6 +564,7 @@ export default function App() {
           <button className="nav-item active"><MessageCircle size={17} /><span>Chat</span><span className="nav-indicator" /></button>
           <button className="nav-item" disabled title="Coming after the agent session milestone"><Bot size={17} /><span>Agents</span><span className="soon-label">SOON</span></button>
           <button className="nav-item" onClick={() => setShowCompanionLibrary(true)}><WandSparkles size={17} /><span>Companions</span></button>
+          <button className="nav-item" onClick={() => setShowVrmStudio(true)}><Box size={17} /><span>VRM Studio</span></button>
           <button className="nav-item" disabled title="Coming in a later milestone"><Layers3 size={17} /><span>Skills & tools</span><span className="soon-label">SOON</span></button>
         </nav>
 
@@ -515,12 +613,12 @@ export default function App() {
 
         <div className="sidebar-bottom">
           <div className="engine-card">
-            <div className="engine-card-top"><span className={`status-dot ${gooseReady ? "online" : goose ? "offline" : ""}`} /><span>GOOSE ENGINE</span><button className="icon-button tiny" onClick={() => void refreshGoose()} aria-label="Refresh Goose status"><Activity size={14} /></button></div>
-            <strong>{goose ? (gooseReady ? "Ready to connect" : "Not connected") : "Checking engine"}</strong>
+            <div className="engine-card-top"><span className={`status-dot ${gooseReady ? "online" : goose ? "offline" : ""}`} /><span>{goose?.mode === "remote" ? "REMOTE ACP" : "LOCAL RUNTIME"}</span><button className="icon-button tiny" onClick={() => void refreshGoose()} aria-label="Refresh agent status"><Activity size={14} /></button></div>
+            <strong>{goose ? (gooseReady ? (goose.mode === "remote" ? "Remote endpoint configured" : "Local Goose detected") : "Not configured") : "Checking agent"}</strong>
             <p>{goose?.message ?? "Detecting the local Goose CLI"}</p>
           </div>
-          <button className="nav-item settings-item" disabled title="Settings are coming in a later milestone"><Settings2 size={17} /><span>Settings</span></button>
-          <div className="profile-row"><div className="profile-avatar">J</div><div className="profile-meta"><strong>Local workspace</strong><span>Personal edition</span></div><ChevronDown size={15} className="muted-icon" /></div>
+          <button className="nav-item settings-item" onClick={() => setShowAgentSettings(true)}><Settings2 size={17} /><span>Settings</span></button>
+          <div className="profile-row"><div className="profile-avatar">J</div><div className="profile-meta"><strong>{goose?.mode === "remote" ? "Cloud-connected" : "Local runtime"}</strong><span>Miyori desktop</span></div><ChevronDown size={15} className="muted-icon" /></div>
         </div>
       </aside>
 
@@ -528,7 +626,8 @@ export default function App() {
         <header className="topbar">
           <div className="breadcrumb"><span>Session</span><span className="breadcrumb-separator">/</span><strong>{selectedSession?.label ?? "No session selected"}</strong></div>
           <div className="topbar-actions">
-            <div className="privacy-chip"><ShieldCheck size={13} /><span>LOCAL-FIRST</span></div>
+            <button className="privacy-chip runtime-chip" onClick={() => setShowAgentSettings(true)}><ShieldCheck size={13} /><span>{goose?.mode === "remote" ? "CLOUD-CONNECTED" : "LOCAL RUNTIME"}</span></button>
+            <button className="privacy-chip runtime-chip" onClick={() => setShowCompanionLibrary(true)} title="Choose the companion that personalizes chat"><WandSparkles size={13} /><span>{activeCompanion?.name.toUpperCase() ?? "CHOOSE COMPANION"}</span></button>
             <button className="icon-button" aria-label="Help"><CircleHelp size={17} /></button>
             <button className="icon-button" aria-label="More"><MoreHorizontal size={18} /></button>
           </div>
@@ -545,7 +644,7 @@ export default function App() {
                 </div>
                 <div className="eyebrow"><span className="eyebrow-line" />YOUR COMPANION, YOUR WORLD<span className="eyebrow-line" /></div>
                 <h1>Make room for <em>possibility.</em></h1>
-                <p className="welcome-copy">A thoughtful companion, powered by Goose.<br />Choose a workspace, keep the conversation going, and stay in control of every tool.</p>
+                <p className="welcome-copy">A customizable companion, connected to an agent that runs beyond your device.<br />Bring your sessions, tools, voice, and character together in one place.</p>
               </section>
             )}
 
@@ -557,7 +656,21 @@ export default function App() {
                     <article className={`message-row ${message.role}`} key={message.id}>
                       {message.role === "assistant" && <div className="message-avatar">月</div>}
                       <div className={`message-content ${message.role}`}>
-                        <div className="message-author">{message.role === "assistant" ? "MIYORI" : "YOU"}</div>
+                        <div className="message-author-line">
+                          <div className="message-author">{message.role === "assistant" ? "MIYORI" : "YOU"}</div>
+                          {message.role === "assistant" && message.content.trim() && (
+                            <button
+                              className={"message-speak-button" + (speakingMessageId === message.id ? " active" : "")}
+                              onClick={() => void speakMessage(message)}
+                              aria-label="Speak reply from Miyori"
+                              title="Speak this reply with the built-in system voice (free)"
+                              disabled={Boolean(speakingMessageId && speakingMessageId !== message.id)}
+                            >
+                              <Volume2 size={13} />
+                              <span>{speakingMessageId === message.id ? "Playing" : "Speak"}</span>
+                            </button>
+                          )}
+                        </div>
                         <p>{isTyping ? <span className="typing-indicator"><i /><i /><i /></span> : message.content}</p>
                       </div>
                     </article>
@@ -584,12 +697,12 @@ export default function App() {
           <div className="composer-dock">
             {notice && <div className="notice-banner" role="status"><span>{notice}</span><button className="icon-button tiny" onClick={() => setNotice(null)} aria-label="Dismiss notice"><X size={14} /></button></div>}
             {goose && !gooseReady && (
-              <div className="connect-banner"><div className="connect-icon"><Gauge size={17} /></div><div><strong>Goose isn't connected yet</strong><span>{goose.message}</span></div><button onClick={() => void refreshGoose()}>Check again</button></div>
+              <div className="connect-banner"><div className="connect-icon"><Gauge size={17} /></div><div><strong>Connect your agent</strong><span>{goose.message}</span></div><button onClick={() => setShowAgentSettings(true)}>Open settings</button></div>
             )}
             <div className="workspace-picker">
-              <div className="workspace-label"><FolderOpen size={14} /><span>WORKSPACE</span></div>
-              <button className={`workspace-select ${selectedSession?.workspace ? "selected" : ""}`} onClick={() => void createSession()}>
-                <span>{selectedSession?.workspace || "Choose a folder to start a session"}</span>
+              <div className="workspace-label"><FolderOpen size={14} /><span>{goose?.mode === "remote" ? "SERVER WORKSPACE" : "LOCAL WORKSPACE"}</span></div>
+              <button className={`workspace-select ${selectedSession?.workspace ? "selected" : ""}`} onClick={() => goose?.mode === "remote" ? setShowAgentSettings(true) : void createSession()}>
+                <span>{selectedSession?.workspace || (goose?.mode === "remote" ? agentSettings?.workspace || "/workspace on agent server" : "Choose a local folder to start a session")}</span>
                 <FolderOpen size={15} />
               </button>
             </div>
@@ -604,7 +717,7 @@ export default function App() {
                 aria-label="Message Miyori"
               />
               <div className="composer-toolbar">
-                <div className="composer-tools"><button className="tool-button" disabled title="Attachments are coming soon"><Paperclip size={16} /></button><button className="tool-button mode-button" disabled title="Agent modes are coming soon"><Sparkles size={15} /><span>Goose agent</span><ChevronDown size={13} /></button></div>
+                <div className="composer-tools"><button className="tool-button" disabled title="Attachments are coming soon"><Paperclip size={16} /></button><button className="tool-button mode-button" disabled title="Agent modes are coming soon"><Sparkles size={15} /><span>{goose?.mode === "remote" ? "Remote agent" : "Local Goose"}</span><ChevronDown size={13} /></button></div>
                 <div className="composer-right">
                   {stoppedAt && !streaming && <span className="stopped-label">Stopped</span>}
                   <span className="send-hint">Enter to send · Shift + Enter for new line</span>
@@ -619,14 +732,25 @@ export default function App() {
                 </div>
               </div>
             </div>
-            <div className="composer-footnote"><ShieldCheck size={12} /><span>The selected folder sets Goose’s working directory. It is not an OS sandbox. Goose tools inherit the access granted to the Goose process.</span></div>
+            <div className="composer-footnote"><ShieldCheck size={12} /><span>{goose?.mode === "remote" ? "This workspace lives on the remote agent server. Agent tools run there under that server's security policy, not inside a sandbox created by Miyori." : "The selected folder sets the local Goose working directory. It is not an OS sandbox. Goose tools inherit the access granted to the Goose process."}{activeCompanion ? ` Active companion: ${activeCompanion.name}. Its profile context is included with each message sent to the ${goose?.mode === "remote" ? "remote server" : "local Goose runtime"}.` : " Choose a companion to personalize your chat."}</span></div>
           </div>
         </div>
 
-        <footer className="statusbar"><div><span className={`status-dot ${gooseReady ? "online" : goose ? "offline" : ""}`} />{gooseReady ? "Goose detected" : "Waiting for Goose"}<span className="status-divider">·</span>{runningSessionId ? "Request running" : "Ready"}</div><div><AudioLines size={13} /> Voice coming later <span className="status-divider">·</span><Command size={12} /> Shortcuts</div></footer>
+        <footer className="statusbar"><div><span className={`status-dot ${gooseReady ? "online" : goose ? "offline" : ""}`} />{gooseReady ? (goose?.mode === "remote" ? "Remote agent configured" : "Local Goose detected") : "Waiting for agent setup"}<span className="status-divider">·</span>{runningSessionId ? "Request running" : "Ready"}</div><div><AudioLines size={13} /> Built-in free voice <span className="status-divider">·</span><Command size={12} /> Shortcuts</div></footer>
       </main>
 
-      {showCompanionLibrary && <CompanionLibrary onClose={() => setShowCompanionLibrary(false)} />}
+      {showCompanionLibrary && (
+        <CompanionLibrary
+          onClose={() => {
+            setShowCompanionLibrary(false);
+            void refreshActiveCompanion();
+          }}
+          onUse={(profile) => void useCompanion(profile)}
+          activeProfileId={activeCompanion?.id ?? null}
+        />
+      )}
+      {showVrmStudio && <VrmStudio onClose={() => setShowVrmStudio(false)} />}
+      {showAgentSettings && <AgentSettingsModal onClose={() => setShowAgentSettings(false)} onSaved={() => void refreshGoose()} />}
 
       {permissionRequest && (
         <div className="modal-backdrop">

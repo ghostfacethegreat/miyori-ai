@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  Check,
   Download,
   Plus,
   Search,
@@ -11,18 +12,7 @@ import {
   X,
 } from "lucide-react";
 
-type CompanionProfile = {
-  id: string;
-  name: string;
-  tagline: string;
-  description: string;
-  personality: string;
-  tags: string;
-  avatarPath: string | null;
-  voiceId: string | null;
-  createdAt: number;
-  updatedAt: number;
-};
+import type { CompanionProfile } from "../lib/types";
 
 type ProfileInput = {
   name: string;
@@ -85,7 +75,15 @@ function safeFilename(value: string): string {
     .replace(/^-|-$/g, "") || "companion";
 }
 
-export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
+export default function CompanionLibrary({
+  onClose,
+  onUse,
+  activeProfileId,
+}: {
+  onClose: () => void;
+  onUse: (profile: CompanionProfile | null) => void;
+  activeProfileId: string | null;
+}) {
   const [profiles, setProfiles] = useState<CompanionProfile[]>([]);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -281,6 +279,11 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
             <button className="companion-secondary-button" onClick={() => importRef.current?.click()}>
               <Upload size={14} /> Import
             </button>
+            {activeProfileId && (
+              <button className="companion-secondary-button" onClick={() => onUse(null)}>
+                Clear active companion
+              </button>
+            )}
             <button className="companion-primary-button" onClick={startNew}>
               <Plus size={15} /> New profile
             </button>
@@ -318,6 +321,15 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
                     </span>
                   </button>
                   <div className="companion-profile-actions">
+                    <button
+                      className="companion-secondary-button companion-use-button"
+                      onClick={() => onUse(profile)}
+                      disabled={activeProfileId === profile.id}
+                      aria-label={activeProfileId === profile.id ? `${profile.name} is active` : `Use ${profile.name} in chat`}
+                    >
+                      {activeProfileId === profile.id ? <Check size={13} /> : <Sparkles size={13} />}
+                      {activeProfileId === profile.id ? "Active" : "Use in chat"}
+                    </button>
                     <button
                       className="icon-button tiny"
                       onClick={() => exportProfile(profile)}
@@ -419,7 +431,7 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
             </div>
 
             <div className="companion-editor-footer">
-              <p>Profiles are stored locally. Avatar rendering, voice playback, and applying personality notes to Goose are separate integration steps.</p>
+              <p>Profiles stay in local storage. The selected companion's identity and personality notes are included with each message sent to your remote agent, or to local Goose when you choose local mode.</p>
               <div>
                 <button type="button" className="companion-secondary-button" onClick={startNew}>
                   Clear

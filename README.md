@@ -10,19 +10,19 @@
 </p>
 
 <p align="center">
-  <strong>An open-source desktop home for a companion that can grow with you.</strong><br>
-  Personalize the identity. Keep your sessions close. Let Goose handle the agent work.
+  <strong>An open-source desktop home for a companion connected to powerful remote agents.</strong><br>
+  Personalize the identity, connect cloud runtimes, and bring voice and 3D character experiences into one app.
 </p>
 
 ---
 
 ## What is Miyori?
 
-Miyori is a macOS-first AI companion desktop application built around the **Goose** agent runtime. It brings the companion experience, session workspace, and future character customization into one focused application, while Goose remains responsible for model execution, tools, and agent capabilities.
+Miyori is an AI companion desktop application built around the **Goose** agent runtime and the Agent Client Protocol (ACP). Remote agent execution is the default: Miyori connects to a hosted or self-managed Goose server over authenticated HTTPS/WebSocket ACP. Local Goose remains an explicit fallback, not the product's default. The desktop app owns the companion experience, sessions, profiles, and presentation while the remote runtime handles model execution and tools.
 
 The goal is not to build another model provider or fork an agent framework. The goal is to make the experience around an agent feel personal, understandable, and yours.
 
-**Miyori is in active pre-alpha development.** The current source includes a Goose ACP connection, persistent local sessions, streamed chat, activity events, and permission handling. A clean native build and real-provider smoke test on the target Apple Silicon Mac remain release gates. There are no stable release installers yet.
+**Miyori is in active pre-alpha development.** The current source includes a remote-first Goose ACP connection, persistent local sessions, streamed chat, activity events, permission handling, a testable ACP handshake, and companion profiles that personalize chat prompts. A clean native build and real-provider smoke test on the target Apple Silicon Mac remain release gates. There are no stable release installers yet.
 
 ## The experience
 
@@ -34,7 +34,9 @@ The product is being built around three connected surfaces:
 | **Companion profile** | See the companion's identity, personality, avatar, voice, and configuration in one place. |
 | **Conversation** | Use persistent sessions, readable agent activity, and explicit control over tool permissions. |
 
-The local companion library and metadata editor are now implemented in the development branch. Profiles persist in Miyori's SQLite database and support JSON import/export. Applying personality notes to Goose, binding profiles to sessions, and rendering avatars or voice are separate integration steps.
+The companion library and metadata editor persist profiles in local SQLite and support JSON import/export. The cloud-first branch adds remote Goose ACP connections, free built-in system speech for replies, optional ElevenLabs neural voice, and VRM Studio with both free local avatar import and optional paid image-to-VRM generation. The selected companion is persisted as a Miyori app preference and its identity/personality notes are included in each outgoing prompt. Per-session profile binding, voice selection, and live avatar rendering remain in development.
+
+**Free and open source:** Miyori has no subscription, mandatory credits, or paid feature gate. Built-in system speech and importing an existing VRM work without provider accounts. Local Goose can be used without paying Miyori; remote hosting and model providers may set their own prices. ElevenLabs and Riggle are optional third-party services that can charge their users directly. Miyori never buys credits or makes purchases.
 
 ## What is implemented in the current source
 
@@ -42,27 +44,34 @@ The local companion library and metadata editor are now implemented in the devel
 |---|---|
 | Tauri 2 desktop shell | Implemented |
 | React + TypeScript interface | Implemented |
-| Rust backend and Goose executable discovery | Implemented |
-| Stable ACP v1 connection through the official Rust SDK | Implemented |
+| Rust backend and local Goose executable discovery | Implemented |
+| ACP v1 connection through the official Rust SDK | Implemented for local stdio |
 | Reusable ACP connection and managed session state | Implemented in source |
 | SQLite-backed local session and transcript storage | Implemented in source |
 | Session creation, selection, listing, and closing | Implemented in source |
 | Streamed assistant text and agent activity events | Implemented in source |
 | Stop/cancel request path | Implemented in source |
 | Permission decisions using options supplied by the agent | Implemented in source |
-| Local companion library and metadata editor | Implemented in this development branch; CI verification pending |
-| Companion profile JSON import/export and validation | Implemented in this development branch; CI verification pending |
+| Local companion library, metadata editor, and JSON import/export | Implemented; current PR head passes frontend and Rust CI |
+| Active companion selection and prompt personalization | Implemented and unit-tested; the selected profile is included as ordinary user-context in every prompt |
+| Remote ACP connection settings, HTTP/WebSocket transport, and in-app handshake test | Implemented; current PR head passes Rust CI. Real-server model round-trip remains unverified |
+| Built-in macOS system speech for assistant replies | Implemented as the free default; no API key or cloud request |
+| Optional ElevenLabs neural speech settings and test action | Implemented in this development branch; uses the user's own paid provider account |
+| Local import of an existing VRM avatar | Implemented in this development branch; no account, upload, or provider credits |
+| Optional Riggle image-to-VRM studio, token balance, paid confirmation, VRM file and expression-preview download | Implemented in this development branch; provider test pending |
+| Live interactive 3D VRM viewport, expression controls, and companion/session binding | Still in development |
 | Apple Silicon clean-install and real-provider verification | Still required |
-| Applying companion identity/personality to Goose sessions | Planned; supported ACP/session configuration mapping is not connected yet |
-| VRM / Live2D renderer | Planned; licensing and runtime evaluation required |
-| Voice, user-managed memory, and agent customization | Planned |
+| Applying the active companion profile to chat prompts | Implemented in this development branch as explicit user-context attached to each ACP prompt; it does not change system instructions, tools, or permissions |
+| Free reply speech | Built-in system speech is the default; optional ElevenLabs neural speech is separately configured and provider-billed |
+| VRM import and generation | Existing VRM files can be imported locally for free; optional image generation uses the paid Riggle API. The live 3D editor/viewport and model customization remain open |
+| Miyori-operated hosted agent fleet, account system, and cross-device sync | Not deployed; requires infrastructure and security work |
 
 “Implemented in source” does not mean every platform and provider combination has been verified. See the [roadmap](docs/ROADMAP.md) for the exact remaining checks.
 
 ## Product principles
 
 - **Companion-first, agent-capable.** Personality and presentation belong to Miyori; agent execution belongs to Goose.
-- **Local-first where practical.** The current prototype does not require a Miyori-hosted account or cloud service. A selected cloud model provider still receives requests under that provider's own terms.
+- **Cloud-connected by default.** Agent execution is intended to run on a hosted Goose server. Local execution remains optional. The current app still keeps chat transcripts and companion profiles in local SQLite; it does not yet offer Miyori cloud accounts or cross-device sync.
 - **Customization should be inspectable.** Companion profiles and Miyori-owned memory should be editable, exportable, and deletable.
 - **Permissions stay explicit.** Miyori must never auto-approve a tool request to make a demo feel smoother.
 - **Assets keep their licenses.** Import only models, voices, fonts, and artwork you have the right to use.
@@ -76,19 +85,28 @@ flowchart LR
   UI --> IPC["Tauri commands and events"]
   IPC --> RUST["Rust application backend"]
   RUST --> ACP["Stable ACP v1"]
-  ACP --> GOOSE["Goose agent runtime"]
-  GOOSE --> MODEL["Configured model provider"]
-  GOOSE --> TOOLS["Tools and MCP extensions"]
+  ACP --> REMOTE["Remote Goose over HTTPS / WSS"]
+  ACP -. optional .-> LOCAL["Local Goose over stdio"]
+  REMOTE --> MODEL["Configured model provider"]
+  REMOTE --> TOOLS["Tools and MCP extensions"]
+  LOCAL --> LOCALMODEL["Local Goose provider configuration"]
+  LOCAL --> TOOLS
   RUST <--> DB[("Local SQLite data")]
-  GOOSE --> EVENTS["Assistant text, activity, permissions"]
+  REMOTE --> EVENTS["Assistant text, activity, permissions"]
+  LOCAL --> EVENTS
   EVENTS --> UI
   UI --> PROFILE["Local companion profile library"]
-  PROFILE -. future .-> AVATAR["VRM / Live2D renderer"]
+  UI --> TTS["User-triggered neural TTS"]
+  TTS --> AUDIO["Desktop audio playback"]
+  UI --> STUDIO["VRM Studio"]
+  STUDIO --> RIGGLE["Image-to-VRM API"]
+  RIGGLE --> VRM["Saved VRM + expression preview"]
+  PROFILE -. future profile binding .-> AVATAR["Interactive VRM renderer"]
 ~~~
 
 **Ownership boundary**
 
-- **Goose:** model/provider execution, agent loop, tool execution, MCP extensions, and Goose session semantics.
+- **Goose:** model/provider execution, agent loop, tool execution, MCP extensions, and Goose session semantics, hosted remotely by default or run locally when explicitly selected.
 - **Miyori:** desktop lifecycle, interface, companion identity, profiles, user-facing settings, avatar presentation, and Miyori-owned memory.
 - **ACP:** the supported protocol boundary between the two. Miyori should not depend on undocumented Goose internals or write directly into Goose's private data stores.
 
@@ -97,11 +115,12 @@ flowchart LR
 ### Requirements
 
 - macOS and Xcode Command Line Tools.
-- Apple Silicon is the first verification target.
+- Apple Silicon is the first native verification target.
 - Node.js 22 or later.
 - pnpm 10 or later.
 - Rust stable toolchain.
-- Goose CLI installed and configured with a model provider.
+- For cloud mode: a reachable Goose ACP server URL, its shared secret, and a workspace path on that server.
+- Goose CLI is required only when explicitly selecting local runtime mode.
 
 Check the tools already installed:
 
@@ -111,6 +130,7 @@ node --version
 pnpm --version
 rustc --version
 cargo --version
+# Only needed for local runtime mode:
 goose --version
 ~~~
 
@@ -122,9 +142,9 @@ From the repository root:
 ./scripts/dev-mac.sh
 ~~~
 
-The helper checks prerequisites, installs the project-local JavaScript dependencies, creates the Rust lockfile if it is missing, detects Goose, and starts the Tauri development app. It does **not** install Goose or replace your Goose provider configuration.
+The helper checks prerequisites, installs project-local JavaScript dependencies, creates the Rust lockfile if needed, and starts the Tauri development app. It does **not** install Goose or replace provider configuration. Configure a remote endpoint in Settings for the default cloud-connected runtime; local Goose is optional.
 
-If Goose is installed outside your normal PATH, provide the absolute executable path:
+For local mode only, if Goose is installed outside your normal PATH, provide its absolute executable path:
 
 ~~~bash
 GOOSE_BINARY="/absolute/path/to/goose" ./scripts/dev-mac.sh
@@ -138,18 +158,19 @@ cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
 pnpm tauri dev
 ~~~
 
-The first native build compiles Rust dependencies and can take longer than later launches. If Goose is not installed, Miyori can still open, but agent chat will remain disconnected.
+The first native build compiles Rust dependencies and can take longer than later launches. In the default remote mode, no local Goose binary is needed. Miyori still does not provide its own hosted server: connect a Goose server you control or a hosted runtime.
 
 ### First conversation
 
-1. Confirm that the Goose status is available in the sidebar.
-2. Create a session and choose a workspace folder.
-3. Send a small prompt that does not need file or shell access.
-4. Watch the assistant response stream into the conversation.
-5. When Goose requests a tool permission, inspect the requested action and choose one of the options shown by the agent.
-6. Use the stop control to exercise cancellation.
+1. Open Settings and configure a remote ACP endpoint, server secret, and absolute server workspace path.
+2. Confirm the remote runtime status is ready.
+3. Create a session. The workspace is on the agent server, not on this Mac.
+4. Send a small prompt that does not need file or shell access.
+5. Watch the assistant response stream into the conversation.
+6. When the agent requests a tool permission, inspect the requested action and choose one of the options shown by the agent.
+7. Use the stop control to exercise cancellation.
 
-The selected workspace is a working directory, **not an operating-system sandbox**. Goose tools still run with the permissions of the Goose process.
+The selected remote workspace is a working directory on the agent server, **not an operating-system sandbox**. Remote tools execute under the server process's permissions and isolation policy. Only connect to a server you trust.
 
 ## Development
 
@@ -183,7 +204,7 @@ miyori-ai/
 ├── scripts/
 │   └── dev-mac.sh           macOS development bootstrap
 ├── src/
-│   ├── components/          Companion library and profile editor
+│   ├── components/          Companion library and agent settings
 │   ├── App.tsx              Main chat and session experience
 │   ├── styles.css           Visual system and layout
 │   └── lib/
@@ -208,7 +229,7 @@ miyori-ai/
 
 ## Roadmap
 
-The next milestone is not a marketplace or a sprawling multi-agent system. It is a dependable, verified companion foundation, followed by one customizable companion profile and its avatar.
+The next milestone is to pass CI and native provider smoke tests, then connect companion profiles to sessions and add a live interactive VRM viewport. The remote agent, user-triggered neural voice, and paid image-to-VRM generation paths are now represented in code. A Miyori-operated cloud service remains a separate infrastructure milestone.
 
 See [the development roadmap](docs/ROADMAP.md) for scope, exit criteria, and remaining verification work.
 
@@ -220,7 +241,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), and the [
 
 Miyori builds on the work of:
 
-- [Goose](https://github.com/aaif-goose/goose) — agent runtime.
+- [Goose](https://github.com/aaif-goose/goose) — agent runtime and optional remote ACP server.
 - [Agent Client Protocol Rust SDK](https://github.com/agentclientprotocol/rust-sdk) — ACP client.
 - [Tauri](https://v2.tauri.app/) — desktop application framework.
 

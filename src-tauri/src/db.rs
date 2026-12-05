@@ -198,6 +198,41 @@ pub async fn list_messages(pool: &SqlitePool, session_id: &str) -> Result<Vec<Ui
     .map_err(|error| format!("Could not load the transcript: {error}"))
 }
 
+pub async fn get_setting(pool: &SqlitePool, key: &str) -> Result<Option<String>, String> {
+    sqlx::query_scalar::<_, String>("SELECT value FROM app_settings WHERE key = ?")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| format!("Could not read Miyori setting: {error}"))
+}
+
+pub async fn clear_agent_session_ids(pool: &SqlitePool) -> Result<(), String> {
+    sqlx::query(
+        "UPDATE sessions
+         SET goose_session_id = NULL, last_error = 'Agent runtime changed; a new agent session will be opened', updated_at = ?
+         WHERE goose_session_id IS NOT NULL",
+    )
+    .bind(now_ms())
+    .execute(pool)
+    .await
+    .map_err(|error| format!("Could not reset remote agent session references: {error}"))?;
+    Ok(())
+}
+
+pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), String> {
+    sqlx::query(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(key)
+    .bind(value)
+    .bind(now_ms())
+    .execute(pool)
+    .await
+    .map_err(|error| format!("Could not save Miyori setting: {error}"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,5 +330,71 @@ mod tests {
                 .expect("message query should work")
                 .is_empty()
         );
+    }
+    #[tokio::test]
+    async fn app_settings_round_trip() {
+        let pool = test_pool().await;
+        set_setting(&pool, "agent.runtime.mode", "remote")
+            .await
+            .expect("setting should save");
+        assert_eq!(
+            get_setting(&pool, "agent.runtime.mode")
+                .await
+                .expect("setting should load")
+                .as_deref(),
+            Some("remote")
+        );
+        set_setting(&pool, "agent.runtime.mode", "local")
+            .await
+            .expect("setting should update");
+        assert_eq!(
+            get_setting(&pool, "agent.runtime.mode")
+                .await
+                .expect("setting should load")
+                .as_deref(),
+            Some("local")
+        );
+    }
+
+    #[tokio::test]
+    async fn runtime_reset_keeps_transcripts_but_clears_agent_session_ids() {
+        let pool = test_pool().await;
+        insert_session(&pool, &sample_session("session-runtime"))
+            .await
+            .expect("session should insert");
+        set_goose_session_id(&pool, "session-runtime", "remote-session-1")
+            .await
+            .expect("remote agent ID should save");
+        insert_message(
+            &pool,
+            "message-runtime",
+            "session-runtime",
+            "assistant",
+            "Transcript survives",
+        )
+        .await
+        .expect("transcript should insert");
+
+        clear_agent_session_ids(&pool)
+            .await
+            .expect("runtime reset should succeed");
+
+        let session = get_session(&pool, "session-runtime")
+            .await
+            .expect("session should query")
+            .expect("session should remain");
+        assert_eq!(session.goose_session_id, None);
+        assert!(
+            session
+                .last_error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("runtime changed")
+        );
+        let messages = list_messages(&pool, "session-runtime")
+            .await
+            .expect("messages should query");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "Transcript survives");
     }
 }
