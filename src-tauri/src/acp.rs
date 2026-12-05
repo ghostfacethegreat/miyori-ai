@@ -1263,7 +1263,6 @@ mod companion_profile_tests {
         assert!(validate_companion_profile(input).is_err());
     }
 
-
     #[tokio::test]
     async fn companion_profile_crud_persists_in_local_sqlite() {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
