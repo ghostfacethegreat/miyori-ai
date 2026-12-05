@@ -38,7 +38,8 @@ The backend keeps connection and managed-session state in application state. SQL
 5. ACP text chunks and agent updates are projected into Tauri events and rendered in chat.
 6. Session metadata and UI transcript messages are stored in Miyori's SQLite database under the application data directory.
 7. Permission requests are shown to the user. The frontend may submit only an option ID supplied by the agent; unknown IDs are rejected.
-8. Pending permission requests are cancelled on timeout or application shutdown. Prompt cancellation is sent through ACP.\n9. Companion profiles are created, listed, edited, deleted, and imported/exported through local SQLite-backed commands.
+8. Pending permission requests are cancelled on timeout or application shutdown. Prompt cancellation is sent through ACP.
+9. Companion profiles are created, listed, edited, deleted, and imported/exported through local SQLite-backed commands.
 
 ## Persistence model
 
