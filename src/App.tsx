@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import CompanionLibrary from "./components/CompanionLibrary";
 import {
   Activity,
   ArrowUp,
@@ -77,6 +78,7 @@ export default function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [permissionRequest, setPermissionRequest] = useState<ActivePermissionRequest | null>(null);
   const [resolvingPermission, setResolvingPermission] = useState(false);
+  const [showCompanionLibrary, setShowCompanionLibrary] = useState(false);
 
   const selectedIdRef = useRef<string | null>(null);
   const runningIdRef = useRef<string | null>(null);
@@ -464,7 +466,7 @@ export default function App() {
         <nav className="primary-nav" aria-label="Main navigation">
           <button className="nav-item active"><MessageCircle size={17} /><span>Chat</span><span className="nav-indicator" /></button>
           <button className="nav-item" disabled title="Coming after the agent session milestone"><Bot size={17} /><span>Agents</span><span className="soon-label">SOON</span></button>
-          <button className="nav-item" disabled title="Coming in a later milestone"><WandSparkles size={17} /><span>Characters</span><span className="soon-label">SOON</span></button>
+          <button className="nav-item" onClick={() => setShowCompanionLibrary(true)}><WandSparkles size={17} /><span>Companions</span></button>
           <button className="nav-item" disabled title="Coming in a later milestone"><Layers3 size={17} /><span>Skills & tools</span><span className="soon-label">SOON</span></button>
         </nav>
 
@@ -623,6 +625,8 @@ export default function App() {
 
         <footer className="statusbar"><div><span className={`status-dot ${gooseReady ? "online" : goose ? "offline" : ""}`} />{gooseReady ? "Goose detected" : "Waiting for Goose"}<span className="status-divider">·</span>{runningSessionId ? "Request running" : "Ready"}</div><div><AudioLines size={13} /> Voice coming later <span className="status-divider">·</span><Command size={12} /> Shortcuts</div></footer>
       </main>
+
+      {showCompanionLibrary && <CompanionLibrary onClose={() => setShowCompanionLibrary(false)} />}
 
       {permissionRequest && (
         <div className="modal-backdrop">

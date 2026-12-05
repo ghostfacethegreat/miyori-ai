@@ -30,11 +30,11 @@ The product is being built around three connected surfaces:
 
 | Surface | What it should do |
 |---|---|
-| **Companion library** | Find and switch between your companions with searchable identity cards, tags, and truthful status. |
+| **Companion library** | Search, create, edit, delete, and export local companion profiles with identity, personality notes, tags, and optional avatar/voice references. |
 | **Companion profile** | See the companion's identity, personality, avatar, voice, and configuration in one place. |
 | **Conversation** | Use persistent sessions, readable agent activity, and explicit control over tool permissions. |
 
-The library and profile editor are roadmap work, not finished features. The current application is focused on making the chat and Goose session foundation dependable first.
+The local companion library and metadata editor are now implemented in the development branch. Profiles persist in Miyori's SQLite database and support JSON import/export. Applying personality notes to Goose, binding profiles to sessions, and rendering avatars or voice are separate integration steps.
 
 ## What is implemented in the current source
 
@@ -50,8 +50,10 @@ The library and profile editor are roadmap work, not finished features. The curr
 | Streamed assistant text and agent activity events | Implemented in source |
 | Stop/cancel request path | Implemented in source |
 | Permission decisions using options supplied by the agent | Implemented in source |
+| Local companion library and metadata editor | Implemented in this development branch; CI verification pending |
+| Companion profile JSON import/export and validation | Implemented in this development branch; CI verification pending |
 | Apple Silicon clean-install and real-provider verification | Still required |
-| Companion profiles and identity editor | Planned |
+| Applying companion identity/personality to Goose sessions | Planned; supported ACP/session configuration mapping is not connected yet |
 | VRM / Live2D renderer | Planned; licensing and runtime evaluation required |
 | Voice, user-managed memory, and agent customization | Planned |
 
@@ -80,7 +82,7 @@ flowchart LR
   RUST <--> DB[("Local SQLite data")]
   GOOSE --> EVENTS["Assistant text, activity, permissions"]
   EVENTS --> UI
-  UI -. future .-> PROFILE["Companion profiles"]
+  UI --> PROFILE["Local companion profile library"]
   PROFILE -. future .-> AVATAR["VRM / Live2D renderer"]
 ~~~
 
@@ -181,6 +183,7 @@ miyori-ai/
 ├── scripts/
 │   └── dev-mac.sh           macOS development bootstrap
 ├── src/
+│   ├── components/          Companion library and profile editor
 │   ├── App.tsx              Main chat and session experience
 │   ├── styles.css           Visual system and layout
 │   └── lib/
@@ -189,7 +192,7 @@ miyori-ai/
 └── src-tauri/
     ├── migrations/          SQLite schema migrations
     └── src/
-        ├── acp.rs           Goose discovery, ACP lifecycle, sessions, permissions
+        ├── acp.rs           Goose discovery, ACP lifecycle, sessions, permissions, profile storage
         ├── db.rs            Local SQLite persistence
         └── lib.rs           Tauri commands and application setup
 ~~~
