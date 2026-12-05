@@ -8,8 +8,127 @@ use tauri::{Emitter, Manager, RunEvent};
 pub use acp::AppState;
 
 #[tauri::command]
-async fn detect_goose() -> acp::GooseStatus {
-    acp::detect_goose()
+async fn detect_goose(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<acp::GooseStatus, String> {
+    Ok(acp::detect_agent_status(app, Arc::clone(&state)).await)
+}
+
+#[tauri::command]
+async fn get_agent_settings(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<acp::AgentSettings, String> {
+    acp::get_agent_settings(app, Arc::clone(&state)).await
+}
+
+#[tauri::command]
+async fn save_remote_agent_settings(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    endpoint: String,
+    workspace: String,
+    secret: String,
+) -> Result<acp::AgentSettings, String> {
+    acp::save_remote_agent_settings(app, Arc::clone(&state), endpoint, workspace, secret).await
+}
+
+#[tauri::command]
+async fn test_agent_connection(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<String, String> {
+    acp::test_agent_connection(app, Arc::clone(&state)).await
+}
+
+#[tauri::command]
+async fn use_local_agent_runtime(state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
+    acp::use_local_agent_runtime(Arc::clone(&state)).await
+}
+
+#[tauri::command]
+async fn get_voice_settings(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<acp::VoiceSettings, String> {
+    acp::get_voice_settings(app, Arc::clone(&state)).await
+}
+
+#[tauri::command]
+async fn save_voice_settings(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    api_key: String,
+    voice_id: String,
+    model_id: String,
+) -> Result<acp::VoiceSettings, String> {
+    acp::save_voice_settings(app, Arc::clone(&state), api_key, voice_id, model_id).await
+}
+
+#[tauri::command]
+async fn speak_system_text(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    speech_id: String,
+    text: String,
+) -> Result<(), String> {
+    acp::speak_system_text(app, Arc::clone(&state), speech_id, text).await
+}
+
+#[tauri::command]
+async fn stop_system_speech(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    acp::stop_system_speech(app, Arc::clone(&state)).await
+}
+
+#[tauri::command]
+async fn synthesize_voice(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    text: String,
+) -> Result<Vec<u8>, String> {
+    acp::synthesize_voice(app, Arc::clone(&state), text).await
+}
+
+#[tauri::command]
+async fn get_vrm_settings(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<acp::VrmSettings, String> {
+    acp::get_vrm_settings(app, Arc::clone(&state)).await
+}
+
+#[tauri::command]
+async fn save_vrm_settings(
+    app: tauri::AppHandle,
+    api_key: String,
+) -> Result<acp::VrmSettings, String> {
+    acp::save_vrm_settings(app, api_key).await
+}
+
+#[tauri::command]
+async fn start_vrm_generation(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    image_path: String,
+) -> Result<acp::VrmGenerationStarted, String> {
+    acp::start_vrm_generation(app, Arc::clone(&state), image_path).await
+}
+
+#[tauri::command]
+async fn import_vrm_avatar(app: tauri::AppHandle, file_path: String) -> Result<String, String> {
+    acp::import_vrm_avatar(app, file_path).await
+}
+
+#[tauri::command]
+async fn get_vrm_generation_status(
+    app: tauri::AppHandle,
+    job_id: String,
+) -> Result<acp::VrmGenerationStatus, String> {
+    acp::get_vrm_generation_status(app, job_id).await
 }
 
 #[tauri::command]
@@ -78,6 +197,21 @@ fn resolve_permission(
 }
 
 #[tauri::command]
+async fn get_active_companion_profile(
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<Option<acp::CompanionProfile>, String> {
+    acp::get_active_companion_profile(Arc::clone(&state)).await
+}
+
+#[tauri::command]
+async fn set_active_companion_profile(
+    state: tauri::State<'_, Arc<AppState>>,
+    profile_id: Option<String>,
+) -> Result<Option<acp::CompanionProfile>, String> {
+    acp::set_active_companion_profile(Arc::clone(&state), profile_id).await
+}
+
+#[tauri::command]
 async fn list_companion_profiles(
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Result<Vec<acp::CompanionProfile>, String> {
@@ -114,6 +248,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_keyring_store::init())
         .manage(app_state.clone())
         .setup(move |app| {
             let data_dir = app
@@ -141,6 +276,20 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             detect_goose,
+            get_agent_settings,
+            save_remote_agent_settings,
+            use_local_agent_runtime,
+            test_agent_connection,
+            get_voice_settings,
+            save_voice_settings,
+            synthesize_voice,
+            speak_system_text,
+            stop_system_speech,
+            get_vrm_settings,
+            save_vrm_settings,
+            start_vrm_generation,
+            get_vrm_generation_status,
+            import_vrm_avatar,
             list_sessions,
             create_session,
             close_session,
@@ -152,7 +301,9 @@ pub fn run() {
             list_companion_profiles,
             create_companion_profile,
             update_companion_profile,
-            delete_companion_profile
+            delete_companion_profile,
+            get_active_companion_profile,
+            set_active_companion_profile
         ])
         .build(tauri::generate_context!())
         .expect("error while building Miyori")

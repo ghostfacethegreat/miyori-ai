@@ -3,6 +3,9 @@ export type GooseStatus = {
   executablePath: string | null;
   version: string | null;
   message: string;
+  mode: "remote" | "local" | string;
+  endpoint: string | null;
+  workspace: string | null;
 };
 
 export type ChatRole = "user" | "assistant";
@@ -80,6 +83,19 @@ export type ActivePermissionRequest = PermissionRequestView & {
   requestId: string;
 };
 
+export type CompanionProfile = {
+  id: string;
+  name: string;
+  tagline: string;
+  description: string;
+  personality: string;
+  tags: string;
+  avatarPath: string | null;
+  voiceId: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
 export type ActivityLevel = "info" | "success" | "error";
 
 export type ActivitySummary = {
@@ -90,4 +106,14 @@ export type ActivitySummary = {
 export type ActivityItem = ActivitySummary & {
   id: string;
   createdAt: number;
+};
+
+
+export type AgentMode = "remote" | "local";
+
+export type AgentRuntimeSettings = {
+  mode: AgentMode | string;
+  endpoint: string;
+  workspace: string;
+  hasSecret: boolean;
 };
