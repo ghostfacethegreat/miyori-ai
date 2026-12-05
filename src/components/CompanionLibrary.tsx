@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Download,
@@ -203,7 +203,7 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
     URL.revokeObjectURL(url);
   };
 
-  const importProfile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const importProfile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
