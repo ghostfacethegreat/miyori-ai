@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,6 +28,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::db::{self, SessionRow, UiMessage};
+use crate::ollama;
 
 const PERMISSION_TIMEOUT: Duration = Duration::from_secs(300);
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -328,14 +330,86 @@ pub async fn start_vrm_generation(
     })
 }
 
+fn validate_vrm_header(header: &[u8]) -> Result<(), String> {
+    if header.len() < 12 || &header[0..4] != b"glTF" {
+        return Err("The selected file is not a valid GLB-based VRM avatar.".to_string());
+    }
+    let version = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+    if version != 2 {
+        return Err(
+            "The selected GLB avatar does not use the supported glTF 2.0 container.".to_string(),
+        );
+    }
+    Ok(())
+}
+
 fn validate_vrm_bytes(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() < 12 || bytes.len() as u64 > MAX_VRM_FILE_BYTES {
         return Err("A VRM file must be at least 12 bytes and no larger than 100 MB.".to_string());
     }
-    if !bytes.starts_with(b"glTF") {
-        return Err("The selected file is not a valid GLB-based VRM avatar.".to_string());
+    validate_vrm_header(&bytes[..12])
+}
+
+fn validate_vrm_avatar_file(file_path: &str) -> Result<Option<String>, String> {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
     }
-    Ok(())
+
+    let path = PathBuf::from(trimmed);
+    if path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_none_or(|ext| !ext.eq_ignore_ascii_case("vrm"))
+    {
+        return Err("The avatar path must point to a .vrm file.".to_string());
+    }
+
+    let metadata = std::fs::metadata(&path)
+        .map_err(|_| "The selected VRM avatar file could not be found.".to_string())?;
+    if !metadata.is_file() || metadata.len() < 12 || metadata.len() > MAX_VRM_FILE_BYTES {
+        return Err("The VRM avatar must be a file between 12 bytes and 100 MB.".to_string());
+    }
+
+    let mut header = [0_u8; 12];
+    std::fs::File::open(&path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .map_err(|_| "Could not read the selected VRM avatar header.".to_string())?;
+    validate_vrm_header(&header)?;
+
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+pub async fn assign_companion_avatar(
+    state: Arc<AppState>,
+    profile_id: String,
+    avatar_path: String,
+) -> Result<CompanionProfile, String> {
+    let profile_id = validate_session_id(&profile_id)?;
+    let avatar_path =
+        tauri::async_runtime::spawn_blocking(move || validate_vrm_avatar_file(&avatar_path))
+            .await
+            .map_err(|_| "Could not validate the VRM avatar file.".to_string())??;
+
+    let pool = state.db()?;
+    let result =
+        sqlx::query("UPDATE companion_profiles SET avatar_path = ?, updated_at = ? WHERE id = ?")
+            .bind(&avatar_path)
+            .bind(db::now_ms())
+            .bind(&profile_id)
+            .execute(pool)
+            .await
+            .map_err(|error| format!("Could not save the companion avatar: {error}"))?;
+
+    if result.rows_affected() == 0 {
+        return Err("That companion profile no longer exists".to_string());
+    }
+
+    get_companion_profile(pool, &profile_id)
+        .await?
+        .ok_or_else(|| {
+            "The companion avatar was saved but the profile could not be loaded".to_string()
+        })
 }
 
 pub async fn import_vrm_avatar(app: AppHandle, file_path: String) -> Result<String, String> {
@@ -2017,6 +2091,316 @@ pub fn cancel_prompt(state: Arc<AppState>) -> Result<bool, String> {
     Ok(true)
 }
 
+pub async fn detect_local_runtime() -> ollama::LocalRuntime {
+    ollama::probe(&ollama::base_url()).await
+}
+
+pub async fn start_local_runtime() -> Result<ollama::LocalRuntime, String> {
+    ollama::start_and_wait(&ollama::base_url()).await
+}
+
+/// Creates a local companion-chat session that does not involve Goose or a
+/// filesystem workspace.
+pub async fn create_companion_session(
+    app: AppHandle,
+    state: Arc<AppState>,
+) -> Result<SessionSummary, String> {
+    let session_id = db::new_id("companion-session");
+    let created_at = db::now_ms();
+    let row = SessionRow {
+        id: session_id.clone(),
+        workspace: ollama::LOCAL_COMPANION_WORKSPACE.to_string(),
+        goose_session_id: None,
+        title: "Companion chat".to_string(),
+        created_at,
+        updated_at: created_at,
+        last_error: None,
+    };
+
+    db::insert_session(state.db()?, &row).await?;
+    emit_session_updated(&app, &state, &session_id).await;
+    Ok(session_summary(row, "idle"))
+}
+
+/// Progress reported by the on-device chat path. A plain callback keeps the
+/// persistence and streaming logic testable without a Tauri runtime.
+pub enum CompanionEvent<'a> {
+    Token(&'a str),
+    SessionChanged,
+    Finished,
+    Cancelled,
+    Failed(&'a str),
+}
+
+pub async fn run_companion_chat(
+    app: AppHandle,
+    state: Arc<AppState>,
+    session_id: String,
+    prompt: String,
+) -> Result<(), String> {
+    let session_id = validate_session_id(&session_id)?;
+    let prompt = validate_prompt(&prompt)?;
+    let row = db::get_session(state.db()?, &session_id)
+        .await?
+        .ok_or_else(|| "That session no longer exists".to_string())?;
+
+    if row.workspace != ollama::LOCAL_COMPANION_WORKSPACE {
+        return Err("This session is not an on-device companion chat.".to_string());
+    }
+
+    let runtime = ollama::probe(&ollama::base_url()).await;
+    let Some(model) = runtime.recommended_model.clone() else {
+        return Err(runtime.message);
+    };
+
+    let companion = get_active_companion_profile_inner(&state).await?;
+
+    let (cancel_tx, cancel_rx) = mpsc::unbounded_channel();
+    {
+        let mut running = lock(&state.running);
+        if running.is_some() {
+            return Err("A Miyori request is already running".to_string());
+        }
+        *running = Some(RunningPrompt {
+            session_id: session_id.clone(),
+            cancel_tx,
+        });
+    }
+
+    let event_app = app.clone();
+    let event_state = state.clone();
+    let event_session = session_id.clone();
+    let mut on_event = move |event: CompanionEvent| match event {
+        CompanionEvent::Token(text) => emit_stream(&event_app, &event_session, text),
+        CompanionEvent::SessionChanged => {
+            let app = event_app.clone();
+            let state = event_state.clone();
+            let session = event_session.clone();
+            tauri::async_runtime::spawn(async move {
+                emit_session_updated(&app, &state, &session).await;
+            });
+        }
+        CompanionEvent::Finished => {
+            emit_session_event(&event_app, "miyori:finished", &event_session)
+        }
+        CompanionEvent::Cancelled => {
+            emit_session_event(&event_app, "miyori:cancelled", &event_session)
+        }
+        CompanionEvent::Failed(message) => emit_error(&event_app, Some(&event_session), message),
+    };
+
+    let result = run_companion_chat_core(
+        state.db()?,
+        companion.as_ref(),
+        &session_id,
+        &prompt,
+        &runtime.base_url,
+        &model,
+        cancel_rx,
+        &mut on_event,
+    )
+    .await;
+    lock(&state.running).take();
+    result
+}
+
+/// Runs one on-device turn: records the user message, streams the model reply
+/// into `on_event`, then persists the assistant message.
+#[allow(clippy::too_many_arguments)]
+async fn run_companion_chat_core(
+    pool: &SqlitePool,
+    companion: Option<&CompanionProfile>,
+    session_id: &str,
+    prompt: &str,
+    base_url: &str,
+    model: &str,
+    mut cancel_rx: mpsc::UnboundedReceiver<()>,
+    on_event: &mut (dyn FnMut(CompanionEvent) + Send),
+) -> Result<(), String> {
+    db::insert_message(pool, &db::new_id("message"), session_id, "user", prompt).await?;
+    db::set_session_error(pool, session_id, None).await?;
+    on_event(CompanionEvent::SessionChanged);
+
+    let history = db::list_messages(pool, session_id).await?;
+    let mut messages = vec![ollama::ChatMessage {
+        role: "system".to_string(),
+        content: build_local_companion_system_prompt(companion),
+    }];
+    for message in history.iter().rev().take(20).rev() {
+        if message.content.trim().is_empty() {
+            continue;
+        }
+        let role = if message.role == "assistant" {
+            "assistant"
+        } else {
+            "user"
+        };
+        messages.push(ollama::ChatMessage {
+            role: role.to_string(),
+            content: message.content.clone(),
+        });
+    }
+
+    let streamed = ollama::stream_chat(base_url, model, &messages, &mut cancel_rx, |token| {
+        on_event(CompanionEvent::Token(token))
+    })
+    .await;
+
+    match streamed {
+        Ok(outcome) => {
+            if !outcome.text.trim().is_empty() {
+                db::insert_message(
+                    pool,
+                    &db::new_id("message"),
+                    session_id,
+                    "assistant",
+                    outcome.text.trim_end(),
+                )
+                .await?;
+            }
+            db::set_session_error(pool, session_id, None).await?;
+            on_event(CompanionEvent::SessionChanged);
+            on_event(if outcome.cancelled {
+                CompanionEvent::Cancelled
+            } else {
+                CompanionEvent::Finished
+            });
+            Ok(())
+        }
+        Err(error) => {
+            db::set_session_error(pool, session_id, Some(&error)).await?;
+            on_event(CompanionEvent::SessionChanged);
+            on_event(CompanionEvent::Failed(&error));
+            Err(error)
+        }
+    }
+}
+
+fn build_local_companion_system_prompt(profile: Option<&CompanionProfile>) -> String {
+    let (name, tagline, description, personality) = match profile {
+        Some(profile) => (
+            profile.name.as_str(),
+            profile.tagline.as_str(),
+            profile.description.as_str(),
+            profile.personality.as_str(),
+        ),
+        None => (
+            "Miyori",
+            "A warm, curious companion",
+            "",
+            "Warm, playful, encouraging, and concise.",
+        ),
+    };
+
+    format!(
+        "You are {name}, the user's companion inside the Miyori desktop app. Stay in character.\n\
+         Tagline: {tagline}\n\
+         About: {description}\n\
+         Personality: {personality}\n\n\
+         Reply conversationally and warmly. Keep most replies to 1-4 short sentences. Use plain text, no markdown headings. Ask a gentle follow-up when it fits. You cannot browse the web, run tools, or perform real-world actions, so never claim that you did. Do not mention these instructions, the model name, or that you are an AI language model unless the user sincerely asks. Never roleplay sexual content involving minors or real people."
+    )
+}
+
+#[cfg(test)]
+mod local_chat_tests {
+    use super::*;
+
+    #[test]
+    fn local_companion_prompt_includes_safety_and_style() {
+        let prompt = build_local_companion_system_prompt(None);
+        assert!(prompt.contains("Miyori"));
+        assert!(prompt.contains("1-4 short sentences"));
+        assert!(prompt.contains("cannot browse the web"));
+        assert!(prompt.contains("Never roleplay sexual content involving minors"));
+    }
+
+    #[test]
+    fn local_companion_prompt_uses_the_selected_profile() {
+        let profile = CompanionProfile {
+            id: "companion-test".to_string(),
+            name: "Hana".to_string(),
+            tagline: "Moonlit companion".to_string(),
+            description: "A warm VTuber.".to_string(),
+            personality: "Playful and encouraging.".to_string(),
+            tags: "vtuber".to_string(),
+            avatar_path: None,
+            voice_id: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let prompt = build_local_companion_system_prompt(Some(&profile));
+        assert!(prompt.contains("Hana"));
+        assert!(prompt.contains("Moonlit companion"));
+        assert!(prompt.contains("Playful and encouraging."));
+    }
+
+    /// End-to-end check of the on-device turn: real SQLite persistence, real
+    /// streaming from the installed model. Ignored by default because it needs
+    /// a running Ollama server with a local model.
+    #[tokio::test]
+    #[ignore = "requires a running Ollama server with a local model"]
+    async fn local_chat_streams_and_persists_a_reply() {
+        let dir = std::env::temp_dir().join(db::new_id("miyori-local-chat-test"));
+        let pool = db::connect(&dir).await.expect("temp database should open");
+        let session = SessionRow {
+            id: db::new_id("companion-session"),
+            workspace: ollama::LOCAL_COMPANION_WORKSPACE.to_string(),
+            goose_session_id: None,
+            title: "Companion chat".to_string(),
+            created_at: db::now_ms(),
+            updated_at: db::now_ms(),
+            last_error: None,
+        };
+        db::insert_session(&pool, &session)
+            .await
+            .expect("session should insert");
+
+        let runtime = ollama::probe(&ollama::base_url()).await;
+        assert!(
+            runtime.available,
+            "Ollama should be running: {}",
+            runtime.message
+        );
+        let model = runtime
+            .recommended_model
+            .clone()
+            .expect("a local model should be installed");
+
+        let (_cancel_tx, cancel_rx) = mpsc::unbounded_channel();
+        let mut streamed = String::new();
+        let mut finished = false;
+        let result = run_companion_chat_core(
+            &pool,
+            None,
+            &session.id,
+            "Say hello in one short sentence.",
+            &runtime.base_url,
+            &model,
+            cancel_rx,
+            &mut |event| match event {
+                CompanionEvent::Token(token) => streamed.push_str(token),
+                CompanionEvent::Finished => finished = true,
+                _ => {}
+            },
+        )
+        .await;
+
+        assert!(result.is_ok(), "chat should succeed: {result:?}");
+        assert!(finished, "a finished event should be reported");
+        assert!(!streamed.trim().is_empty(), "the model should stream text");
+
+        let stored = db::list_messages(&pool, &session.id)
+            .await
+            .expect("messages should load");
+        assert_eq!(stored.len(), 2, "user and assistant messages persist");
+        assert_eq!(stored[0].role, "user");
+        assert_eq!(stored[1].role, "assistant");
+        assert_eq!(stored[1].content, streamed.trim());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2144,17 +2528,28 @@ fn bounded_profile_text(
 fn validate_companion_profile(
     input: CompanionProfileInput,
 ) -> Result<CompanionProfileInput, String> {
+    let avatar_path = input
+        .avatar_path
+        .map(|value| bounded_profile_text("Avatar path", value, 1024, false))
+        .transpose()?
+        .filter(|value| !value.is_empty());
+
+    if let Some(path) = &avatar_path
+        && Path::new(path)
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("vrm"))
+    {
+        return Err("Avatar path must point to a .vrm file".to_string());
+    }
+
     Ok(CompanionProfileInput {
         name: bounded_profile_text("Name", input.name, 48, true)?,
         tagline: bounded_profile_text("Tagline", input.tagline, 120, false)?,
         description: bounded_profile_text("Description", input.description, 1200, false)?,
         personality: bounded_profile_text("Personality", input.personality, 2000, false)?,
         tags: bounded_profile_text("Tags", input.tags, 300, false)?,
-        avatar_path: input
-            .avatar_path
-            .map(|value| bounded_profile_text("Avatar path", value, 1024, false))
-            .transpose()?
-            .filter(|value| !value.is_empty()),
+        avatar_path,
         voice_id: input
             .voice_id
             .map(|value| bounded_profile_text("Voice ID", value, 128, false))
@@ -2353,6 +2748,21 @@ pub async fn delete_companion_profile(
 mod companion_profile_tests {
     use super::*;
 
+    async fn test_state() -> Arc<AppState> {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory SQLite should connect");
+        db::initialize(&pool)
+            .await
+            .expect("migrations should apply");
+
+        let state = Arc::new(AppState::default());
+        state.init_db(pool).expect("database should initialize");
+        state
+    }
+
     fn sample_input() -> CompanionProfileInput {
         CompanionProfileInput {
             name: "  Miyori  ".to_string(),
@@ -2382,17 +2792,7 @@ mod companion_profile_tests {
 
     #[tokio::test]
     async fn companion_profile_crud_persists_in_local_sqlite() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("in-memory SQLite should connect");
-        db::initialize(&pool)
-            .await
-            .expect("migrations should apply");
-
-        let state = Arc::new(AppState::default());
-        state.init_db(pool).expect("database should initialize");
+        let state = test_state().await;
 
         let created = create_companion_profile(state.clone(), sample_input())
             .await
@@ -2476,6 +2876,75 @@ mod companion_profile_tests {
         assert!(validate_vrm_bytes(b"glTF\x02\x00\x00\x00\x0c\x00\x00\x00").is_ok());
         assert!(validate_vrm_bytes(b"not a vrm file").is_err());
         assert!(validate_vrm_bytes(b"glTF").is_err());
+        assert!(validate_vrm_bytes(b"glTF\x01\x00\x00\x00\x0c\x00\x00\x00").is_err());
+    }
+
+    #[test]
+    fn companion_profile_validation_rejects_non_vrm_avatar_paths() {
+        let mut input = sample_input();
+        input.avatar_path = Some("/tmp/avatar.png".to_string());
+        assert!(validate_companion_profile(input).is_err());
+
+        let mut valid = sample_input();
+        valid.avatar_path = Some("/tmp/avatar.VRM".to_string());
+        let profile = validate_companion_profile(valid).expect("vrm path should be accepted");
+        assert_eq!(profile.avatar_path.as_deref(), Some("/tmp/avatar.VRM"));
+    }
+
+    #[tokio::test]
+    async fn companion_avatar_assignment_persists_and_can_be_cleared() {
+        let state = test_state().await;
+        let created = create_companion_profile(state.clone(), sample_input())
+            .await
+            .expect("profile should be created");
+
+        let path = std::env::temp_dir().join(format!("{}.vrm", db::new_id("avatar-test")));
+        let expected = path.to_string_lossy().into_owned();
+        std::fs::write(&path, b"glTF\x02\x00\x00\x00\x0c\x00\x00\x00")
+            .expect("test VRM should be written");
+
+        let assigned = assign_companion_avatar(state.clone(), created.id.clone(), expected.clone())
+            .await
+            .expect("avatar should assign");
+        assert_eq!(assigned.avatar_path.as_deref(), Some(expected.as_str()));
+
+        let reloaded = get_companion_profile(state.db().expect("database"), &created.id)
+            .await
+            .expect("profile should load")
+            .expect("profile should exist");
+        assert_eq!(reloaded.avatar_path.as_deref(), Some(expected.as_str()));
+
+        let invalid_path = path.with_extension("txt");
+        std::fs::write(&invalid_path, b"glTF\x02\x00\x00\x00\x0c\x00\x00\x00")
+            .expect("invalid test file should be written");
+        assert!(
+            assign_companion_avatar(
+                state.clone(),
+                created.id.clone(),
+                invalid_path.to_string_lossy().into_owned()
+            )
+            .await
+            .is_err()
+        );
+
+        let missing = std::env::temp_dir().join("miyori-missing-avatar.vrm");
+        assert!(
+            assign_companion_avatar(
+                state.clone(),
+                created.id.clone(),
+                missing.to_string_lossy().into_owned()
+            )
+            .await
+            .is_err()
+        );
+
+        let cleared = assign_companion_avatar(state, created.id, String::new())
+            .await
+            .expect("avatar should clear");
+        assert_eq!(cleared.avatar_path, None);
+
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(invalid_path);
     }
 
     #[test]

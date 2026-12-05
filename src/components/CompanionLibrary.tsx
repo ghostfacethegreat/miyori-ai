@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   Check,
   Download,
+  FileUp,
   Plus,
   Search,
   Sparkles,
@@ -13,6 +15,9 @@ import {
 } from "lucide-react";
 
 import type { CompanionProfile } from "../lib/types";
+import { isVrmAssetPath } from "../lib/vrm";
+
+const LazyVrmViewport = lazy(() => import("./VrmViewport"));
 
 type ProfileInput = {
   name: string;
@@ -91,6 +96,8 @@ export default function CompanionLibrary({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [importingAvatar, setImportingAvatar] = useState(false);
+  const [avatarPreviewPath, setAvatarPreviewPath] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -124,12 +131,14 @@ export default function CompanionLibrary({
   const startNew = () => {
     setEditingId(null);
     setDraft(emptyDraft());
+    setAvatarPreviewPath(null);
     setError(null);
   };
 
   const editProfile = (profile: CompanionProfile) => {
     setEditingId(profile.id);
     setDraft(toDraft(profile));
+    setAvatarPreviewPath(isVrmAssetPath(profile.avatarPath) ? profile.avatarPath : null);
     setError(null);
   };
 
@@ -236,6 +245,30 @@ export default function CompanionLibrary({
       setError(reason instanceof Error ? reason.message : String(reason));
     }
   };
+
+  const importAvatar = async () => {
+    const selected = await open({
+      multiple: false,
+      directory: false,
+      title: "Import a VRM avatar for this companion",
+      filters: [{ name: "VRM avatar", extensions: ["vrm"] }],
+    });
+    if (typeof selected !== "string") return;
+
+    setImportingAvatar(true);
+    setError(null);
+    try {
+      const path = await invoke<string>("import_vrm_avatar", { filePath: selected });
+      setDraft((current) => ({ ...current, avatarPath: path }));
+      setAvatarPreviewPath(path);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setImportingAvatar(false);
+    }
+  };
+
+  const avatarPathInvalid = Boolean(draft.avatarPath.trim()) && !isVrmAssetPath(draft.avatarPath);
 
   return (
     <div className="companion-library-backdrop">
@@ -410,15 +443,56 @@ export default function CompanionLibrary({
                   placeholder="coding, concise, creative"
                 />
               </label>
-              <label className="companion-field">
-                <span>Avatar file path <small>optional</small></span>
-                <input
-                  value={draft.avatarPath}
-                  onChange={(event) => setDraft((current) => ({ ...current, avatarPath: event.target.value }))}
-                  maxLength={1024}
-                  placeholder="/path/to/avatar.vrm"
-                />
-              </label>
+              <div className="companion-field companion-field-wide companion-avatar-field">
+                <span>VRM avatar <small>optional · local import is free</small></span>
+                <div className="companion-avatar-row">
+                  <input
+                    value={draft.avatarPath}
+                    onChange={(event) => setDraft((current) => ({ ...current, avatarPath: event.target.value }))}
+                    onBlur={(event) => {
+                      const path = event.target.value.trim();
+                      setAvatarPreviewPath(isVrmAssetPath(path) ? path : null);
+                    }}
+                    maxLength={1024}
+                    placeholder="/path/to/avatar.vrm"
+                    aria-label="VRM avatar file path"
+                  />
+                  <button
+                    type="button"
+                    className="companion-secondary-button"
+                    onClick={() => void importAvatar()}
+                    disabled={importingAvatar}
+                  >
+                    <FileUp size={14} /> {importingAvatar ? "Importing…" : "Import VRM"}
+                  </button>
+                  {draft.avatarPath && (
+                    <button
+                      type="button"
+                      className="companion-secondary-button"
+                      onClick={() => {
+                        setDraft((current) => ({ ...current, avatarPath: "" }));
+                        setAvatarPreviewPath(null);
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <small className="companion-field-hint">
+                  Imports are copied into Miyori's avatar folder and loaded through Tauri's asset protocol. Saving this
+                  profile persists the assignment across restarts.
+                </small>
+                {avatarPathInvalid && (
+                  <small className="companion-field-warning">Choose a .vrm file. Other file types are not rendered.</small>
+                )}
+                {avatarPreviewPath && (
+                  <div className="companion-avatar-preview">
+                    <Suspense fallback={<div className="vrm-viewport-skeleton">Preparing avatar preview…</div>}>
+                      <LazyVrmViewport avatarPath={avatarPreviewPath} expression="neutral" />
+                    </Suspense>
+                  </div>
+                )}
+              </div>
               <label className="companion-field">
                 <span>Voice ID <small>optional</small></span>
                 <input

@@ -1,5 +1,6 @@
 mod acp;
 mod db;
+mod ollama;
 
 use std::sync::Arc;
 
@@ -183,6 +184,34 @@ async fn run_prompt(
 }
 
 #[tauri::command]
+async fn detect_local_runtime() -> Result<ollama::LocalRuntime, String> {
+    Ok(acp::detect_local_runtime().await)
+}
+
+#[tauri::command]
+async fn start_local_runtime() -> Result<ollama::LocalRuntime, String> {
+    acp::start_local_runtime().await
+}
+
+#[tauri::command]
+async fn create_companion_session(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<acp::SessionSummary, String> {
+    acp::create_companion_session(app, Arc::clone(&state)).await
+}
+
+#[tauri::command]
+async fn run_companion_chat(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    session_id: String,
+    prompt: String,
+) -> Result<(), String> {
+    acp::run_companion_chat(app, Arc::clone(&state), session_id, prompt).await
+}
+
+#[tauri::command]
 fn cancel_prompt(state: tauri::State<'_, Arc<AppState>>) -> Result<bool, String> {
     acp::cancel_prompt(Arc::clone(&state))
 }
@@ -233,6 +262,15 @@ async fn update_companion_profile(
     profile: acp::CompanionProfileInput,
 ) -> Result<acp::CompanionProfile, String> {
     acp::update_companion_profile(Arc::clone(&state), profile_id, profile).await
+}
+
+#[tauri::command]
+async fn assign_companion_avatar(
+    state: tauri::State<'_, Arc<AppState>>,
+    profile_id: String,
+    avatar_path: String,
+) -> Result<acp::CompanionProfile, String> {
+    acp::assign_companion_avatar(Arc::clone(&state), profile_id, avatar_path).await
 }
 
 #[tauri::command]
@@ -296,11 +334,16 @@ pub fn run() {
             select_session,
             get_messages,
             run_prompt,
+            run_companion_chat,
+            detect_local_runtime,
+            start_local_runtime,
+            create_companion_session,
             cancel_prompt,
             resolve_permission,
             list_companion_profiles,
             create_companion_profile,
             update_companion_profile,
+            assign_companion_avatar,
             delete_companion_profile,
             get_active_companion_profile,
             set_active_companion_profile

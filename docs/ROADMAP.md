@@ -52,6 +52,7 @@ This roadmap is milestone-based. Each phase should finish with a working user jo
 - [x] Show agent activity and recoverable error messages.
 - [ ] Verify restart behavior against Goose versions/providers that support session load or resume.
 - [ ] Add deterministic tests for multi-turn behavior, permission timeout, cancellation, and abnormal process exit.
+- [x] Add an explicit on-device companion chat fallback through a local Ollama server the user already runs, marked with the `local://companion` workspace and kept separate from Goose sessions.
 - [ ] Verify that local transcripts and agent-side history remain consistent after failures.
 
 **Exit:** a multi-turn chat that can be reopened safely, handles agent capabilities honestly, and gives the user clear control over tool requests.
@@ -70,7 +71,7 @@ This roadmap is milestone-based. Each phase should finish with a working user jo
 - [ ] Add per-session profile selection and restore each session's companion independently.
 - [ ] Map supported companion instructions through a documented higher-level ACP/session configuration surface if the protocol/agent supports it.
 - [ ] Add native Apple Silicon verification for profile CRUD, migration, import/export, and app restart.
-- [ ] Add avatar asset picking/validation after a renderer format is selected.
+- [x] Add avatar asset picking and validation (`.vrm` extension, existence, size cap, GLB v2 header) with persistence to the profile's avatar path.
 
 **Current behavior:** the active companion's name, tagline, description, personality notes, and tags are included with each outgoing prompt as user-context. This is not a system prompt and does not change model/provider configuration, tool availability, or permissions. Selection is currently global across chat sessions. Per-session selection, avatar rendering, and per-profile voice binding remain open. The global voice provider and image-to-VRM generator are separate app-level integrations; per-profile voice selection and live avatar rendering remain open.
 
@@ -87,8 +88,8 @@ This roadmap is milestone-based. Each phase should finish with a working user jo
 - [x] Add local import of existing VRM files into Miyori's avatar directory without a provider account, upload, or credits.
 - [x] Add an optional Riggle image-to-VRM workflow with account token balance, input validation, and explicit per-generation cost confirmation.
 - [x] Download generated VRM 1.0 files and the provider's expression-preview video into Miyori's app-data avatar directory.
-- [ ] Add a live interactive 3D VRM viewport with orbit controls, expression controls, material/color customization, and direct avatar assignment to companion profiles.
-- [ ] Add an avatar adapter for chat speaking state, idle animation, expressions, and companion selection.
+- [x] Add a live interactive 3D VRM viewport in the chat rail with lazy loading, idle breathing, blinking, expression presets, cursor look-at, and direct avatar assignment to companion profiles. Orbit controls and material/color customization remain open.
+- [x] Add an avatar adapter for chat speaking state, idle animation, expressions, and companion selection. Speaking motion is procedural and explicitly not audio-synchronized.
 - [ ] Add inspectable Miyori memory with edit, export, and delete controls.
 - [ ] Expose supported agent/provider settings without writing undocumented Goose internals.
 - [ ] Add skills with explicit provenance, install review, and permission boundaries.
@@ -129,7 +130,7 @@ Do not start these until the single-companion experience is stable:
 - Public social feed, public character marketplace, or popularity/ranking system.
 - Multi-agent orchestration beyond the first reliable agent workflow.
 - Arbitrary downloaded executable plugins.
-- Built-in local model hosting or model training.
+- Bundled local model hosting, model training, or automatic model downloads. (Miyori may *use* a local Ollama server the user already installed as an explicit fallback; it never downloads or ships models.)
 - Mobile clients.
 
 Revisit these only when a working user journey demonstrates a real need.

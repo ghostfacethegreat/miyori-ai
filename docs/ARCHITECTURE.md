@@ -55,7 +55,7 @@ The backend keeps connection and managed-session state in application state. Set
 
 ## Persistence model
 
-Miyori stores application-owned session metadata, UI transcripts, and companion identity metadata. Goose remains the authority for its own conversation/session execution state. Companion profile data does not currently alter the agent prompt or permission policy.
+Miyori stores application-owned session metadata, UI transcripts, and companion identity metadata. Goose remains the authority for its own conversation/session execution state. The active companion's name, tagline, description, personality, and tags are attached as ordinary user-context to each outgoing prompt; they never change system instructions, tool availability, model/provider settings, or permission policy.
 
 The stored Goose session ID does not guarantee that every Goose version or agent supports loading or resuming it. Check the advertised ACP capabilities and handle unsupported operations without corrupting the local transcript.
 
@@ -71,6 +71,8 @@ The current frontend is responsible for:
 - Showing agent activity and recoverable errors.
 - Showing permission requests and forwarding the selected offered option.
 - Cancellation and busy/loading states.
+- Rendering the selected companion's VRM in a lazy-loaded rail, with expression presets and speaking state.
+- Routing each send to Goose or to the on-device companion runtime based on the session marker.
 
 Keep presentation components separate from protocol-specific normalization and state helpers. Add a component or hook only when it creates a real boundary; avoid architecture for architecture's sake.
 
@@ -80,7 +82,8 @@ Add these boundaries only as the corresponding features are implemented:
 
 - **Remote agent runtime (in development):** HTTPS/WSS ACP transport with an OS-keyring secret, server-side workspace, and explicit local runtime option. A live connection is tied to its configured runtime. Switching providers resets persisted agent session IDs and requires an app restart; local chat transcripts are retained.
 - **Companion profiles (partially implemented):** local SQLite records, validation, CRUD, JSON import/export, and a persisted active-companion preference are implemented in the cloud-first branch. The active profile is attached as ordinary user-context to each outgoing ACP prompt. Per-session profile selection and mapping to a documented agent system-instruction API remain open.
-- **VRM generation (implemented in the cloud-first branch):** Riggle image-to-VRM workflow, API balance display, explicit paid confirmation, asynchronous job polling, VRM 1.0 download, and expression-preview video download. A live interactive VRM scene/renderer, import management, and per-companion assignment remain open.
+- **VRM generation and rendering (implemented in the cloud-first branch):** Riggle image-to-VRM workflow, API balance display, explicit paid confirmation, asynchronous job polling, VRM 1.0 download, and expression-preview video download. A lazy Three.js viewport with idle pose, blinking, expressions, cursor look-at, procedural speaking motion, and per-companion avatar assignment is implemented. Orbit controls, material/color editing, and a standalone editor remain open.
+- **On-device companion chat (implemented, explicit fallback):** when no Goose runtime is configured, Miyori can talk to a local Ollama server the user already runs. Sessions use the `local://companion` marker instead of a filesystem workspace, never reach Goose, and keep transcripts in the same SQLite store. The app does not bundle, download, or train models, and probes the server lazily.
 - **Memory:** user-inspectable, editable, exportable, and deletable Miyori-owned memory. Do not silently duplicate Goose transcripts.
 - **Voice (implemented in the cloud-first branch):** user-triggered ElevenLabs TTS with keyring storage and voice/model selection. Current playback waits for complete audio; progressive streaming, voice design, and per-companion voice binding remain open.
 - **Settings:** supported provider and app settings surfaces. Do not write undocumented Goose configuration internals.

@@ -1,7 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Box, Check, CircleAlert, CloudUpload, Copy, FileImage, FileUp, KeyRound, LoaderCircle, RefreshCw, Sparkles, X } from "lucide-react";
+import { Box, Check, CircleAlert, CloudUpload, Copy, FileImage, FileUp, KeyRound, LoaderCircle, RefreshCw, Sparkles, UserRound, X } from "lucide-react";
+import type { CompanionProfile } from "../lib/types";
+import { VRM_EXPRESSION_OPTIONS, type VrmExpressionPreset } from "../lib/vrm";
+
+const LazyVrmViewport = lazy(() => import("./VrmViewport"));
 
 type VrmSettings = {
   provider: string;
@@ -21,7 +25,13 @@ type VrmGenerationStatus = {
   refunded: boolean;
 };
 
-export default function VrmStudio({ onClose }: { onClose: () => void }) {
+export default function VrmStudio({
+  onClose,
+  onCompanionUpdated,
+}: {
+  onClose: () => void;
+  onCompanionUpdated?: () => void;
+}) {
   const [settings, setSettings] = useState<VrmSettings>({
     provider: "riggle",
     hasApiKey: false,
@@ -36,11 +46,31 @@ export default function VrmStudio({ onClose }: { onClose: () => void }) {
   const [starting, setStarting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importedAvatarPath, setImportedAvatarPath] = useState<string | null>(null);
+  const [previewAvatarPath, setPreviewAvatarPath] = useState<string | null>(null);
+  const [previewExpression, setPreviewExpression] = useState<VrmExpressionPreset>("neutral");
+  const [profiles, setProfiles] = useState<CompanionProfile[]>([]);
+  const [selectedProfileId, setSelectedProfileId] = useState("");
+  const [assigning, setAssigning] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const [job, setJob] = useState<VrmGenerationStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [copyDone, setCopyDone] = useState(false);
+
+  const refreshProfiles = async () => {
+    try {
+      const list = await invoke<CompanionProfile[]>("list_companion_profiles");
+      const safeList = Array.isArray(list) ? list : [];
+      setProfiles(safeList);
+      setSelectedProfileId((current) =>
+        current && safeList.some((profile) => profile.id === current)
+          ? current
+          : safeList[0]?.id ?? "",
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
 
   const isJobActive = (status: string) =>
     ["queued", "pending", "processing", "running"].includes(status.toLowerCase());
@@ -58,6 +88,7 @@ export default function VrmStudio({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     let active = true;
+    void refreshProfiles();
     void invoke<VrmSettings>("get_vrm_settings")
       .then((result) => {
         if (active) setSettings(result);
@@ -84,6 +115,7 @@ export default function VrmStudio({ onClose }: { onClose: () => void }) {
         if (cancelled) return;
         setJob(result);
         if (result.status === "succeeded") {
+          if (result.avatarPath) setPreviewAvatarPath(result.avatarPath);
           setNotice("Your VRM is ready. The model was saved to Miyori's avatar folder; an expression preview is included when the provider supplies one.");
           await refreshSettings();
         } else if (isJobComplete(result.status)) {
@@ -139,7 +171,10 @@ export default function VrmStudio({ onClose }: { onClose: () => void }) {
     try {
       const path = await invoke<string>("import_vrm_avatar", { filePath: selected });
       setImportedAvatarPath(path);
-      setNotice("VRM imported and copied into Miyori. This local import is free and uses no API credits.");
+      setPreviewAvatarPath(path);
+      setPreviewExpression("neutral");
+      await refreshProfiles();
+      setNotice("VRM imported and copied into Miyori. This local import is free and uses no API credits. Assign it to a companion below.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -229,6 +264,30 @@ export default function VrmStudio({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const assignAvatar = async () => {
+    if (!previewAvatarPath || !selectedProfileId || assigning) return;
+    setAssigning(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await invoke<CompanionProfile>("assign_companion_avatar", {
+        profileId: selectedProfileId,
+        avatarPath: previewAvatarPath,
+      });
+      setProfiles((current) =>
+        current.map((profile) => (profile.id === updated.id ? updated : profile)),
+      );
+      setNotice(
+        `${updated.name} now uses this avatar. The assignment is saved and will be restored when Miyori restarts.`,
+      );
+      onCompanionUpdated?.();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setAssigning(false);
+    }
+  };
+
   const imageName = imagePath.split(/[\\/]/).pop() || "No image selected";
   const jobInProgress = Boolean(job && isJobActive(job.status));
 
@@ -251,6 +310,81 @@ export default function VrmStudio({ onClose }: { onClose: () => void }) {
         {notice && <div className="agent-settings-notice vrm-studio-message" role="status">{notice}</div>}
 
         <div className="vrm-studio-content">
+          {previewAvatarPath && (
+            <section className="vrm-generator-card vrm-preview-card">
+              <div className="vrm-section-heading">
+                <div><span className="vrm-step">LIVE</span><h3>Interactive avatar preview</h3></div>
+                <span className="vrm-format-tag">VRM 0.X · VRM 1.0</span>
+              </div>
+              <div className="vrm-preview-layout">
+                <div className="vrm-live-stage">
+                  <Suspense fallback={<div className="vrm-viewport-skeleton">Preparing preview…</div>}>
+                    <LazyVrmViewport avatarPath={previewAvatarPath} expression={previewExpression} />
+                  </Suspense>
+                </div>
+                <div className="vrm-assign-panel">
+                  <div className="vrm-assign-heading">
+                    <UserRound size={15} />
+                    <div>
+                      <strong>Assign to a companion</strong>
+                      <small>The path is stored in the companion profile and restored on launch.</small>
+                    </div>
+                  </div>
+                  {profiles.length === 0 ? (
+                    <p className="vrm-provider-note">
+                      Create a companion profile in the Companion Library first, then return here to assign this avatar.
+                    </p>
+                  ) : (
+                    <>
+                      <label className="vrm-assign-field">
+                        <span>Companion profile</span>
+                        <select
+                          value={selectedProfileId}
+                          onChange={(event) => setSelectedProfileId(event.target.value)}
+                        >
+                          {profiles.map((profile) => (
+                            <option key={profile.id} value={profile.id}>
+                              {profile.name}
+                              {profile.avatarPath ? " · avatar set" : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        className="vrm-generate-button vrm-assign-button"
+                        onClick={() => void assignAvatar()}
+                        disabled={assigning || !selectedProfileId}
+                      >
+                        {assigning ? <LoaderCircle size={15} className="vrm-spin" /> : <Check size={15} />}
+                        {assigning ? "Saving assignment…" : "Assign avatar"}
+                      </button>
+                    </>
+                  )}
+                  <div className="vrm-preview-expression">
+                    <span>EXPRESSION</span>
+                    <div role="group" aria-label="Preview expression">
+                      {VRM_EXPRESSION_OPTIONS.map((option) => (
+                        <button
+                          key={option.id}
+                          type="button"
+                          className={previewExpression === option.id ? "active" : ""}
+                          aria-pressed={previewExpression === option.id}
+                          onClick={() => setPreviewExpression(option.id)}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="vrm-provider-note">
+                    Local VRM files load through Tauri's asset protocol and are never uploaded. Chat speech motion is
+                    procedural while Miyori's voice plays; it is not audio-synced lip movement.
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
           <section className="vrm-generator-card">
             <div className="vrm-section-heading">
               <div><span className="vrm-step">00</span><h3>Use an existing avatar · Free</h3></div>

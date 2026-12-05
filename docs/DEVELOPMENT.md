@@ -97,6 +97,24 @@ Miyori does not purchase credits or clone voices. The free system voice remains 
 
 This path does not need an API key, upload the avatar, or use any provider credits.
 
+## Assign a VRM to your companion
+
+1. Import the VRM as above (or generate one).
+2. Open **VRM Studio** or **Companions**, preview the file, and choose **Use as companion avatar**.
+3. The path is validated (`.vrm`, exists, size cap, GLB v2 header) and saved to the profile's `avatarPath`.
+
+The chat rail then renders the avatar with idle breathing, blinking, expression presets, and cursor look-at. Speaking motion is procedural: it is not synchronized to the audio waveform or duration.
+
+## Chat without Goose (optional on-device fallback)
+
+Remote Goose remains the default. If no Goose runtime is configured, Miyori can talk to a local [Ollama](https://ollama.com) server that you already installed:
+
+1. Install Ollama and pull a small model yourself, for example `ollama pull llama3.2:3b`. Miyori never downloads or bundles models.
+2. Start the server (`ollama serve`) or use **Start local model** in the app.
+3. Send a message. Miyori creates a `local://companion` session, streams the reply, and stores it in the same SQLite transcript store.
+
+This path sends text only to `http://127.0.0.1:11434` on your Mac. It cannot run tools, browse the web, or perform real-world actions.
+
 ## Optional in-app image-to-VRM generation
 
 1. Create a Riggle API key in the provider's developer account and purchase API tokens there if you choose to use the service.
@@ -105,7 +123,7 @@ This path does not need an API key, upload the avatar, or use any provider credi
 4. Confirm the explicit generation dialog. The current provider charge is 25 API tokens per image. Riggle has no free API-token tier; Miyori never purchases token packs.
 5. Keep VRM Studio open while it polls the conversion. On success, the VRM 1.0 file and expression-preview video (when available) are saved under Miyori's app-data avatars folder.
 
-This generator is optional. You can skip it and import an existing VRM for free as described above. The generator accepts an image, not a text prompt. Only the selected image is uploaded, and only after you confirm the paid conversion. Failed conversions are reported with the provider's refund status. The current app includes the conversion workflow and expression-video preview; an interactive 3D viewport and direct companion-profile assignment are still under development.
+This generator is optional. You can skip it and import an existing VRM for free as described above. The generator accepts an image, not a text prompt. Only the selected image is uploaded, and only after you confirm the paid conversion. Failed conversions are reported with the provider's refund status. The conversion workflow, expression-video preview, interactive 3D viewport, and direct companion-profile assignment are implemented. Orbit controls and material/color editing remain open.
 
 ## Verify the first conversation
 
@@ -135,6 +153,9 @@ Rust:
 ~~~bash
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo test --manifest-path src-tauri/Cargo.toml
+
+# Live checks that need a running Ollama server with an installed model:
+cargo test --manifest-path src-tauri/Cargo.toml -- --ignored
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
 ~~~
 
@@ -154,7 +175,7 @@ Run checks relevant to every change. Run all frontend and Rust checks before dec
 
 ## Hardware constraints
 
-Use a remote Goose server for the default test path; no local model hosting is needed. Keep voice synthesis and VRM generation independently switchable. The image-to-VRM conversion runs in the cloud; a live 3D renderer is a separate milestone. Measure startup time, CPU, and memory before enabling heavyweight avatar runtimes by default.
+Use a remote Goose server for the default test path; no local model hosting is needed. An optional on-device fallback talks to a local Ollama server only when the user starts it, and it never downloads models on its own. Keep voice synthesis, VRM generation, and the 3D rail independently switchable. The image-to-VRM conversion runs in the cloud. The 3D renderer loads lazily and pauses when hidden. Measure startup time, CPU, and memory before enabling heavyweight avatar runtimes by default.
 
 ## Security reminders
 

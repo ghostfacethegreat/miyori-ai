@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{FromRow, SqlitePool};
 
 #[derive(Debug, Clone, FromRow)]
@@ -46,10 +46,15 @@ pub async fn connect(data_dir: &Path) -> Result<SqlitePool, String> {
         .map_err(|error| format!("Could not create Miyori's data folder: {error}"))?;
 
     let database_path = data_dir.join("miyori.sqlite3");
-    let url = format!("sqlite:{}", database_path.display());
+    // Build options from a filesystem path instead of a `sqlite:` URL. The macOS
+    // app-data directory contains a space ("Application Support"), and naive
+    // URL formatting makes SQLite fail to open the database file.
+    let options = SqliteConnectOptions::new()
+        .filename(&database_path)
+        .create_if_missing(true);
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
-        .connect(&url)
+        .connect_with(options)
         .await
         .map_err(|error| format!("Could not open Miyori's database: {error}"))?;
 
@@ -259,6 +264,28 @@ mod tests {
             updated_at: 1,
             last_error: None,
         }
+    }
+
+    #[tokio::test]
+    async fn connect_opens_a_database_in_a_directory_with_spaces() {
+        let dir = std::env::temp_dir().join(format!("miyori data {}", new_id("db")));
+        let pool = connect(&dir)
+            .await
+            .expect("a directory with spaces should host a database");
+
+        let session = sample_session("session-with-spaces");
+        insert_session(&pool, &session)
+            .await
+            .expect("insert should work");
+        assert!(
+            get_session(&pool, "session-with-spaces")
+                .await
+                .expect("query should work")
+                .is_some()
+        );
+
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]

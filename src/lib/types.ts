@@ -111,6 +111,26 @@ export type ActivityItem = ActivitySummary & {
 
 export type AgentMode = "remote" | "local";
 
+export type LocalModel = {
+  name: string;
+  size: number;
+};
+
+export type LocalRuntimeStatus = {
+  available: boolean;
+  baseUrl: string;
+  models: LocalModel[];
+  recommendedModel: string | null;
+  message: string;
+};
+
+/** Marker used by the backend for on-device companion chat sessions. */
+export const LOCAL_COMPANION_WORKSPACE = "local://companion";
+
+export function isLocalCompanionSession(session: Pick<SessionSummary, "workspace">): boolean {
+  return session.workspace === LOCAL_COMPANION_WORKSPACE;
+}
+
 export type AgentRuntimeSettings = {
   mode: AgentMode | string;
   endpoint: string;
