@@ -1041,7 +1041,6 @@ mod tests {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Local companion profile metadata
 // ---------------------------------------------------------------------------
@@ -1272,7 +1271,9 @@ mod companion_profile_tests {
             .connect("sqlite::memory:")
             .await
             .expect("in-memory SQLite should connect");
-        db::initialize(&pool).await.expect("migrations should apply");
+        db::initialize(&pool)
+            .await
+            .expect("migrations should apply");
 
         let state = Arc::new(AppState::default());
         state.init_db(pool).expect("database should initialize");
@@ -1298,7 +1299,12 @@ mod companion_profile_tests {
         delete_companion_profile(state.clone(), created.id)
             .await
             .expect("profile should delete");
-        assert!(list_companion_profiles(state).await.expect("profiles should list").is_empty());
+        assert!(
+            list_companion_profiles(state)
+                .await
+                .expect("profiles should list")
+                .is_empty()
+        );
     }
 
     #[test]
