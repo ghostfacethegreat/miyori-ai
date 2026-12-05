@@ -1264,6 +1264,43 @@ mod companion_profile_tests {
         assert!(validate_companion_profile(input).is_err());
     }
 
+
+    #[tokio::test]
+    async fn companion_profile_crud_persists_in_local_sqlite() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("in-memory SQLite should connect");
+        db::initialize(&pool).await.expect("migrations should apply");
+
+        let state = Arc::new(AppState::default());
+        state.init_db(pool).expect("database should initialize");
+
+        let created = create_companion_profile(state.clone(), sample_input())
+            .await
+            .expect("profile should be created");
+        assert_eq!(created.name, "Miyori");
+
+        let listed = list_companion_profiles(state.clone())
+            .await
+            .expect("profiles should list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, created.id);
+
+        let mut edited = sample_input();
+        edited.name = "Miyori Dev".to_string();
+        let updated = update_companion_profile(state.clone(), created.id.clone(), edited)
+            .await
+            .expect("profile should update");
+        assert_eq!(updated.name, "Miyori Dev");
+
+        delete_companion_profile(state.clone(), created.id)
+            .await
+            .expect("profile should delete");
+        assert!(list_companion_profiles(state).await.expect("profiles should list").is_empty());
+    }
+
     #[test]
     fn companion_profile_validation_enforces_personality_limit() {
         let mut input = sample_input();
