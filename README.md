@@ -3,6 +3,12 @@
 </p>
 
 <p align="center">
+  <img src="docs/assets/miyori-mascot.webp" alt="Miyori's official anime mascot artwork" width="240">
+</p>
+
+<p align="center"><sub>Miyori's mascot and visual reference for the companion experience.</sub></p>
+
+<p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8f72ce.svg" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/stage-pre--alpha-6c6282.svg" alt="Pre-alpha">
   <img src="https://img.shields.io/badge/target-macOS-77718b.svg" alt="macOS target">
