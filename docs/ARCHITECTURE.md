@@ -1,71 +1,100 @@
 # Miyori architecture
 
-## Boundary: Miyori vs Goose
+## Product boundary
 
-Miyori is the desktop companion and experience layer. Goose remains the agent runtime. The current integration uses the official Rust ACP SDK in stable protocol v1 over stdio.
+Miyori is the desktop companion experience. Goose is the agent runtime. ACP is the supported protocol boundary.
 
-```mermaid
-flowchart TD
-  UI[React / TypeScript UI] --> IPC[Tauri commands and events]
-  IPC --> RUST[Rust application backend]
-  RUST --> ACP[ACP v1 client]
-  ACP --> GOOSE[goose acp subprocess]
-  GOOSE --> PROVIDERS[Configured model providers]
-  GOOSE --> TOOLS[Tools / MCP extensions]
-  RUST --> APPDATA[Future Miyori app data]
-  UI --> AVATAR[Future avatar renderer adapter]
-```
+**Goose owns:** model/provider execution, the agent loop, tool execution, MCP extension behavior, and Goose session semantics.
 
-## Ownership map
-
-**Goose owns:** model/provider execution, agent loop, tool execution, MCP extension behavior, conversation/session execution, and Goose-specific provider configuration.
-
-**Miyori owns:** application lifecycle, visual design, chat interface, companion definitions, character-to-session mapping, user-facing customization, avatar selection, app preferences, and the UI for Miyori-owned memory.
+**Miyori owns:** application lifecycle, visual design, companion identity and profiles, chat interface, user-facing settings, avatar presentation, and Miyori-owned memory.
 
 **Shared boundary:** stable ACP messages and explicitly documented Goose integrations. Do not write directly into undocumented Goose configuration internals or its private session database.
 
+## Current runtime
+
+~~~mermaid
+flowchart TD
+  UI["React / TypeScript UI"] --> IPC["Tauri commands and events"]
+  IPC --> APP["Rust application state"]
+  APP --> ACP["ACP v1 client"]
+  ACP --> GOOSE["goose acp subprocess"]
+  GOOSE --> PROVIDERS["Configured model providers"]
+  GOOSE --> TOOLS["Tools and MCP extensions"]
+  APP <--> DB[("SQLite app data")]
+  ACP --> EVENTS["Text, activity, session, permission events"]
+  EVENTS --> UI
+  UI -. planned .-> PROFILES["Companion profiles"]
+  PROFILES -. planned .-> AVATAR["Avatar renderer adapter"]
+~~~
+
+The backend keeps connection and managed-session state in application state. SQLite persists Miyori's session metadata and UI transcript. The Goose session ID is stored when available. When the connected agent advertises ACP load/resume capabilities, Miyori can use the advertised capability; otherwise it keeps the live session for the lifetime of the app rather than pretending every agent can reload a session.
+
 ## Current vertical slice
 
-1. Tauri exposes `detect_goose`, `run_prompt`, and `cancel_prompt` commands.
-2. Rust discovers the Goose executable using `GOOSE_BINARY`, the process `PATH`, and common macOS locations.
-3. Rust launches Goose with `goose acp` through `AcpAgent` from the official Rust ACP SDK.
-4. Miyori negotiates stable ACP v1, creates a session with an absolute workspace directory, and sends a prompt.
-5. ACP session updates are projected into Tauri events. Assistant text chunks stream into the chat.
-6. The stop button sends `session/cancel`. The active ACP connection is closed when the one-shot task ends.
-7. Permission requests are surfaced to the UI and answered with `cancelled` until a user approval workflow is implemented.
+1. The Tauri frontend invokes a narrow command API for Goose status, session management, prompting, cancellation, and permission resolution.
+2. Rust discovers Goose using GOOSE_BINARY, the process PATH, and common macOS install locations.
+3. Rust starts Goose in ACP mode through the official Rust SDK.
+4. Miyori initializes stable ACP v1 and manages the active connection and sessions.
+5. ACP text chunks and agent updates are projected into Tauri events and rendered in chat.
+6. Session metadata and UI transcript messages are stored in Miyori's SQLite database under the application data directory.
+7. Permission requests are shown to the user. The frontend may submit only an option ID supplied by the agent; unknown IDs are rejected.
+8. Pending permission requests are cancelled on timeout or application shutdown. Prompt cancellation is sent through ACP.
 
-**Known current behavior:** a fresh Goose subprocess and ACP session are created for each prompt. Previous UI messages are not yet replayed into Goose, so multi-turn context is not preserved. Conversation persistence and `session/load` are not implemented yet. The selected workspace is a working directory, not a security sandbox.
+## Persistence model
 
-## Proposed modules
+Miyori stores application-owned session metadata and its UI transcript. Goose remains the authority for its own conversation/session execution state.
 
-- `desktop-shell`: app lifecycle, windowing and macOS integration.
-- `goose-acp`: process discovery, connection initialization, session lifecycle, streamed events, cancellation and permission handling.
-- `companion-profiles`: versioned character/persona configuration.
-- `avatar-adapter`: renderer-neutral API for load/unload, expressions, speaking state and errors.
-- `memory`: explicit, inspectable, editable, exportable and deletable Miyori-owned memory. Do not silently duplicate Goose transcripts.
-- `settings`: app preferences and user-facing Goose configuration surfaces using supported interfaces.
+The stored Goose session ID does not guarantee that every Goose version or agent supports loading or resuming it. Check the advertised ACP capabilities and handle unsupported operations without corrupting the local transcript.
 
-Do not create separate crates or frontend packages until a module has multiple real consumers. Start as one maintainable app.
+Do not silently duplicate Goose's private conversation database. If a future feature needs richer app-owned history, define the data model and migration first, then make ownership and deletion behavior explicit.
 
-## Engineering decisions
+## Frontend responsibilities
 
-1. **Stable ACP v1 first.** Use `agent-client-protocol` with the `process` feature and `AcpAgent`. Do not implement JSON-RPC framing by hand.
-2. **Rust owns the Goose process.** The frontend cannot spawn arbitrary processes. Tauri commands form the narrow application boundary.
-3. **No automatic permission grants.** The first prototype cancels permission requests. A later approval UI must show operation details and the available ACP choices before responding.
-4. **One prompt per process for M1.** The one-shot flow is easier to test and has a bounded lifecycle. M2 will add long-lived sessions and `session/load` after the baseline is verified.
-5. **Avatar tech stays deferred.** The placeholder in the UI is not a renderer integration. Evaluate official Live2D SDK licensing and VRM renderer options in a separate spike.
-6. **Avoid premature app storage.** No database is added until Miyori owns real profile/settings data and migration needs are defined.
+The current frontend is responsible for:
+- Goose connection status.
+- Creating, filtering, selecting, and closing sessions.
+- Loading local transcripts.
+- Sending prompts and rendering streamed assistant text.
+- Showing agent activity and recoverable errors.
+- Showing permission requests and forwarding the selected offered option.
+- Cancellation and busy/loading states.
 
-## Data and privacy rules
+Keep presentation components separate from protocol-specific normalization and state helpers. Add a component or hook only when it creates a real boundary; avoid architecture for architecture's sake.
 
-- Never commit API keys, OAuth tokens, Goose configuration, local chat logs, or personal memory.
-- Goose is launched with the workspace folder selected by the user. Do not silently choose the entire home directory as the workspace.
-- Make cloud-provider data flows visible in onboarding and settings.
-- Give users control over Miyori-owned memory and profile data before enabling persistence.
-- Keep avatar packages data-only initially. Do not execute arbitrary downloaded scripts or plugins.
+## Planned modules
 
-## Licensing and attribution
+Add these boundaries only as the corresponding features are implemented:
 
-Goose and the ACP Rust SDK have their own licenses. Miyori's repository license does not override any upstream or asset license. If Miyori redistributes Goose binaries, include required third-party notices and verify platform distribution terms. The current prototype expects an installed Goose executable and does not bundle it.
+- **Companion profiles:** versioned profile schema, validation, import/export, and mapping to supported Goose session setup.
+- **Avatar adapter:** renderer-neutral load/unload, expression, speaking-state, and error contracts.
+- **Memory:** user-inspectable, editable, exportable, and deletable Miyori-owned memory. Do not silently duplicate Goose transcripts.
+- **Voice:** explicit TTS configuration and status, separated from the core chat path.
+- **Settings:** supported provider and app settings surfaces. Do not write undocumented Goose configuration internals.
 
-Every dependency, SDK, model, font, sound and avatar asset needs its own license review before release.
+Do not create extra Rust crates or frontend packages until a module has multiple real consumers.
+
+## Permission and workspace safety
+
+- Never auto-approve ACP permission requests.
+- Display operation details and exact options returned by the agent.
+- Accept only a valid option ID from that request.
+- Cancel pending requests when they time out or the app shuts down.
+- A selected workspace is a working directory, not an OS-level sandbox.
+- Goose tools execute with the local permissions of the Goose process. Make this clear in the UI and documentation.
+
+## Privacy and licensing
+
+- Never commit API keys, OAuth tokens, Goose credentials/config, chat logs, local memory, or private avatar assets.
+- Do not bundle third-party character models, voices, fonts, or artwork without reviewing their licenses and redistribution terms.
+- Do not execute arbitrary downloaded avatar or skill code.
+- Miyori's MIT license does not replace the license of any upstream dependency or imported asset.
+
+## Verification gaps
+
+The code path is not a substitute for a real native smoke test. Verify on the target Apple Silicon Mac:
+- Clean install and first launch.
+- Goose discovery and a real provider prompt round-trip.
+- Several turns in one session.
+- Session behavior after closing and reopening the app.
+- Permission allow/reject options and timeout.
+- Cancellation, Goose crash, and app shutdown cleanup.
