@@ -17,7 +17,7 @@ use agent_client_protocol::v1::{
     ActiveSession, ConnectionTo, Responder as V1Responder, SessionMessage,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, oneshot};
@@ -1038,5 +1038,236 @@ mod tests {
     #[test]
     fn session_title_uses_workspace_name() {
         assert_eq!(session_title(Path::new("/tmp/miyori-demo")), "miyori-demo");
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Local companion profile metadata
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionProfile {
+    pub id: String,
+    pub name: String,
+    pub tagline: String,
+    pub description: String,
+    pub personality: String,
+    pub tags: String,
+    pub avatar_path: Option<String>,
+    pub voice_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionProfileInput {
+    pub name: String,
+    #[serde(default)]
+    pub tagline: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub personality: String,
+    #[serde(default)]
+    pub tags: String,
+    #[serde(default)]
+    pub avatar_path: Option<String>,
+    #[serde(default)]
+    pub voice_id: Option<String>,
+}
+
+fn bounded_profile_text(
+    label: &str,
+    value: String,
+    max_chars: usize,
+    required: bool,
+) -> Result<String, String> {
+    let value = value.trim().to_string();
+    if required && value.is_empty() {
+        return Err(format!("{label} is required"));
+    }
+    if value.chars().count() > max_chars {
+        return Err(format!("{label} must be {max_chars} characters or fewer"));
+    }
+    Ok(value)
+}
+
+fn validate_companion_profile(
+    input: CompanionProfileInput,
+) -> Result<CompanionProfileInput, String> {
+    Ok(CompanionProfileInput {
+        name: bounded_profile_text("Name", input.name, 48, true)?,
+        tagline: bounded_profile_text("Tagline", input.tagline, 120, false)?,
+        description: bounded_profile_text("Description", input.description, 1200, false)?,
+        personality: bounded_profile_text("Personality", input.personality, 2000, false)?,
+        tags: bounded_profile_text("Tags", input.tags, 300, false)?,
+        avatar_path: input
+            .avatar_path
+            .map(|value| bounded_profile_text("Avatar path", value, 1024, false))
+            .transpose()?
+            .filter(|value| !value.is_empty()),
+        voice_id: input
+            .voice_id
+            .map(|value| bounded_profile_text("Voice ID", value, 128, false))
+            .transpose()?
+            .filter(|value| !value.is_empty()),
+    })
+}
+
+async fn get_companion_profile(
+    pool: &SqlitePool,
+    profile_id: &str,
+) -> Result<Option<CompanionProfile>, String> {
+    sqlx::query_as::<_, CompanionProfile>(
+        "SELECT id, name, tagline, description, personality, tags, avatar_path, voice_id,
+                created_at, updated_at
+         FROM companion_profiles WHERE id = ?",
+    )
+    .bind(profile_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| format!("Could not load the companion profile: {error}"))
+}
+
+pub async fn list_companion_profiles(
+    state: Arc<AppState>,
+) -> Result<Vec<CompanionProfile>, String> {
+    sqlx::query_as::<_, CompanionProfile>(
+        "SELECT id, name, tagline, description, personality, tags, avatar_path, voice_id,
+                created_at, updated_at
+         FROM companion_profiles
+         ORDER BY updated_at DESC, name COLLATE NOCASE ASC, id ASC",
+    )
+    .fetch_all(state.db()?)
+    .await
+    .map_err(|error| format!("Could not list companion profiles: {error}"))
+}
+
+pub async fn create_companion_profile(
+    state: Arc<AppState>,
+    input: CompanionProfileInput,
+) -> Result<CompanionProfile, String> {
+    let input = validate_companion_profile(input)?;
+    let id = db::new_id("companion");
+    let now = db::now_ms();
+    let pool = state.db()?;
+
+    sqlx::query(
+        "INSERT INTO companion_profiles
+            (id, name, tagline, description, personality, tags, avatar_path, voice_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(&input.name)
+    .bind(&input.tagline)
+    .bind(&input.description)
+    .bind(&input.personality)
+    .bind(&input.tags)
+    .bind(&input.avatar_path)
+    .bind(&input.voice_id)
+    .bind(now)
+    .bind(now)
+    .execute(pool)
+    .await
+    .map_err(|error| format!("Could not save the companion profile: {error}"))?;
+
+    get_companion_profile(pool, &id)
+        .await?
+        .ok_or_else(|| "The companion profile was saved but could not be loaded".to_string())
+}
+
+pub async fn update_companion_profile(
+    state: Arc<AppState>,
+    profile_id: String,
+    input: CompanionProfileInput,
+) -> Result<CompanionProfile, String> {
+    let profile_id = validate_session_id(&profile_id)?;
+    let input = validate_companion_profile(input)?;
+    let pool = state.db()?;
+
+    let result = sqlx::query(
+        "UPDATE companion_profiles
+         SET name = ?, tagline = ?, description = ?, personality = ?, tags = ?,
+             avatar_path = ?, voice_id = ?, updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(&input.name)
+    .bind(&input.tagline)
+    .bind(&input.description)
+    .bind(&input.personality)
+    .bind(&input.tags)
+    .bind(&input.avatar_path)
+    .bind(&input.voice_id)
+    .bind(db::now_ms())
+    .bind(&profile_id)
+    .execute(pool)
+    .await
+    .map_err(|error| format!("Could not update the companion profile: {error}"))?;
+
+    if result.rows_affected() == 0 {
+        return Err("That companion profile no longer exists".to_string());
+    }
+
+    get_companion_profile(pool, &profile_id)
+        .await?
+        .ok_or_else(|| "The updated companion profile could not be loaded".to_string())
+}
+
+pub async fn delete_companion_profile(
+    state: Arc<AppState>,
+    profile_id: String,
+) -> Result<(), String> {
+    let profile_id = validate_session_id(&profile_id)?;
+    let result = sqlx::query("DELETE FROM companion_profiles WHERE id = ?")
+        .bind(&profile_id)
+        .execute(state.db()?)
+        .await
+        .map_err(|error| format!("Could not delete the companion profile: {error}"))?;
+
+    if result.rows_affected() == 0 {
+        return Err("That companion profile no longer exists".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod companion_profile_tests {
+    use super::*;
+
+    fn sample_input() -> CompanionProfileInput {
+        CompanionProfileInput {
+            name: "  Miyori  ".to_string(),
+            tagline: "A calm coding companion".to_string(),
+            description: "A desktop companion profile".to_string(),
+            personality: "Thoughtful, precise, and curious".to_string(),
+            tags: "coding, calm".to_string(),
+            avatar_path: None,
+            voice_id: None,
+        }
+    }
+
+    #[test]
+    fn companion_profile_validation_trims_text_and_keeps_optional_assets_empty() {
+        let profile = validate_companion_profile(sample_input()).expect("valid profile");
+        assert_eq!(profile.name, "Miyori");
+        assert_eq!(profile.avatar_path, None);
+        assert_eq!(profile.voice_id, None);
+    }
+
+    #[test]
+    fn companion_profile_validation_requires_a_name() {
+        let mut input = sample_input();
+        input.name = "  ".to_string();
+        assert!(validate_companion_profile(input).is_err());
+    }
+
+    #[test]
+    fn companion_profile_validation_enforces_personality_limit() {
+        let mut input = sample_input();
+        input.personality = "x".repeat(2001);
+        assert!(validate_companion_profile(input).is_err());
     }
 }
