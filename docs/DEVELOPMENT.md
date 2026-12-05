@@ -115,6 +115,15 @@ Remote Goose remains the default. If no Goose runtime is configured, Miyori can 
 
 This path sends text only to `http://127.0.0.1:11434` on your Mac. It cannot run tools, browse the web, or perform real-world actions.
 
+## Connect a free-first model provider
+
+1. Open **Settings → Model providers**.
+2. Paste an OpenRouter API key. It is stored in the OS keyring, never in SQLite, logs, or profile exports.
+3. Choose **Refresh free models**. Miyori reads the live catalog and lists models whose reported input and output prices are both zero.
+4. Select a model with **Use** or **Test key**.
+
+Free models depend on the provider's current limits and can disappear. Miyori never switches to a paid model on its own. Gemini, DeepSeek, Hugging Face and custom OpenAI-compatible endpoints are modelled in the connection table but not connected yet.
+
 ## Optional in-app image-to-VRM generation
 
 1. Create a Riggle API key in the provider's developer account and purchase API tokens there if you choose to use the service.
@@ -154,7 +163,8 @@ Rust:
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo test --manifest-path src-tauri/Cargo.toml
 
-# Live checks that need a running Ollama server with an installed model:
+# Live checks that need a running Ollama server with an installed model,
+# plus the public OpenRouter catalog:
 cargo test --manifest-path src-tauri/Cargo.toml -- --ignored
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
 ~~~

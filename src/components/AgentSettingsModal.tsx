@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Activity, Cloud, KeyRound, Laptop, Save, Volume2, X } from "lucide-react";
+import ProviderPanel from "./ProviderPanel";
 
 type VoiceSettings = {
   provider: "elevenlabs" | string;
@@ -268,6 +269,7 @@ export default function AgentSettingsModal({
                 </button>
               </div>
             </form>
+            <ProviderPanel onChanged={onSaved} />
             <section className="voice-settings-panel" aria-labelledby="voice-settings-title">
               <div className="voice-settings-heading">
                 <div>

@@ -137,3 +137,44 @@ export type AgentRuntimeSettings = {
   workspace: string;
   hasSecret: boolean;
 };
+
+export type ProviderKind = "openrouter" | "gemini" | "deepseek" | "huggingface" | "custom";
+
+export type ProviderConnection = {
+  id: string;
+  kind: ProviderKind;
+  label: string;
+  baseUrl: string;
+  modelId: string | null;
+  hasKey: boolean;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type ProviderModel = {
+  id: string;
+  name: string;
+  contextLength: number | null;
+  promptPrice: number | null;
+  completionPrice: number | null;
+  free: boolean;
+  supportsTools: boolean;
+  inputModalities: string[];
+  description: string;
+};
+
+export type ProviderCatalog = {
+  models: ProviderModel[];
+  freeCount: number;
+  fetchedAt: number;
+  recommendedFreeModel: string | null;
+};
+
+export type OpenRouterKeyStatus = {
+  label: string | null;
+  usage: number | null;
+  limit: number | null;
+  isFreeTier: boolean | null;
+  rateLimitRequests: number | null;
+  rateLimitInterval: string | null;
+};

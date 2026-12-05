@@ -1014,7 +1014,7 @@ impl AppState {
             .map_err(|_| "Miyori's database was already initialized".to_string())
     }
 
-    fn db(&self) -> Result<&SqlitePool, String> {
+    pub(crate) fn db(&self) -> Result<&SqlitePool, String> {
         self.db
             .get()
             .ok_or_else(|| "Miyori's database is not available".to_string())

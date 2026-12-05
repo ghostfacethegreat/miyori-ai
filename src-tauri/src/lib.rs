@@ -1,6 +1,7 @@
 mod acp;
 mod db;
 mod ollama;
+mod providers;
 
 use std::sync::Arc;
 
@@ -184,6 +185,104 @@ async fn run_prompt(
 }
 
 #[tauri::command]
+async fn discover_openrouter_models() -> Result<providers::CatalogSummary, String> {
+    let models = providers::fetch_openrouter_catalog().await?;
+    Ok(providers::summarize(models))
+}
+
+#[tauri::command]
+async fn list_provider_connections(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<Vec<providers::ProviderConnection>, String> {
+    let mut connections = providers::list_connections(state.db()?).await?;
+    let has_openrouter = providers::has_secret(&app, providers::OPENROUTER_KEY_ACCOUNT).await;
+    for connection in &mut connections {
+        connection.has_key = match connection.kind {
+            providers::ProviderKind::Openrouter => has_openrouter,
+            _ => false,
+        };
+    }
+    Ok(connections)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn save_provider_connection(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    id: Option<String>,
+    kind: String,
+    label: String,
+    base_url: String,
+    model_id: Option<String>,
+    api_key: Option<String>,
+) -> Result<providers::ProviderConnection, String> {
+    let kind = providers::ProviderKind::parse(&kind)?;
+    let id = match id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        Some(existing) => existing,
+        None => db::new_id("provider"),
+    };
+
+    if let Some(key) = api_key
+        && !key.trim().is_empty()
+    {
+        let account = match kind {
+            providers::ProviderKind::Openrouter => providers::OPENROUTER_KEY_ACCOUNT,
+            _ => return Err("This provider does not support key storage yet.".to_string()),
+        };
+        providers::save_secret(&app, account, &key).await?;
+    }
+
+    let mut connection = providers::upsert_connection(
+        state.db()?,
+        &id,
+        kind,
+        &label,
+        &base_url,
+        model_id.as_deref(),
+    )
+    .await?;
+    connection.has_key = providers::has_secret(&app, providers::OPENROUTER_KEY_ACCOUNT).await
+        && matches!(kind, providers::ProviderKind::Openrouter);
+    Ok(connection)
+}
+
+#[tauri::command]
+async fn delete_provider_connection(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<bool, String> {
+    let removed = providers::delete_connection(state.db()?, &id).await?;
+    if removed {
+        let remaining = providers::list_connections(state.db()?).await?;
+        let still_openrouter = remaining
+            .iter()
+            .any(|connection| matches!(connection.kind, providers::ProviderKind::Openrouter));
+        if !still_openrouter {
+            let _ = providers::delete_secret(&app, providers::OPENROUTER_KEY_ACCOUNT).await;
+        }
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
+async fn test_openrouter_key(
+    app: tauri::AppHandle,
+) -> Result<providers::OpenRouterKeyStatus, String> {
+    let key = providers::read_secret(&app, providers::OPENROUTER_KEY_ACCOUNT)
+        .await?
+        .ok_or_else(|| {
+            "Add an OpenRouter API key first. It is stored in the OS keyring.".to_string()
+        })?;
+    providers::verify_openrouter_key(&key).await
+}
+
+#[tauri::command]
 async fn detect_local_runtime() -> Result<ollama::LocalRuntime, String> {
     Ok(acp::detect_local_runtime().await)
 }
@@ -333,6 +432,11 @@ pub fn run() {
             close_session,
             select_session,
             get_messages,
+            discover_openrouter_models,
+            list_provider_connections,
+            save_provider_connection,
+            delete_provider_connection,
+            test_openrouter_key,
             run_prompt,
             run_companion_chat,
             detect_local_runtime,

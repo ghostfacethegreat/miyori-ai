@@ -68,6 +68,7 @@ The companion library and metadata editor persist profiles in local SQLite and s
 | Live interactive 3D VRM viewport in chat: lazy Three.js load, idle/breathing pose, blinking, expression presets, cursor look-at, procedural speaking motion | Implemented in this development branch; orbit controls and material/color customization remain open |
 | Direct avatar assignment to companion profiles | Implemented; validated on import (extension, size, file existence, GLB v2 header) and restored after restart |
 | On-device companion chat fallback through a local Ollama server | Implemented in this development branch; uses models the user already installed. No bundled model download, account, or API key |
+| Free-first model providers | OpenRouter catalog discovery with live free-model detection, keyring-stored keys, and a provider panel. Gemini, DeepSeek, Hugging Face and custom endpoints are modelled but not yet connected |
 | Apple Silicon clean-install and real-provider verification | Still required |
 | Applying the active companion profile to chat prompts | Implemented in this development branch as explicit user-context attached to each ACP prompt; it does not change system instructions, tools, or permissions |
 | Free reply speech | Built-in system speech is the default; optional ElevenLabs neural speech is separately configured and provider-billed |

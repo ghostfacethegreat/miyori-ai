@@ -98,6 +98,23 @@ This roadmap is milestone-based. Each phase should finish with a working user jo
 
 **Exit:** a companion can be used with free system speech and a locally imported VRM without paid provider credentials. Optional paid voice and image generation must remain clearly separated and opt-in.
 
+## M4.5 — Free-first model providers
+
+**Code status:** OpenRouter discovery and connection management are implemented and tested against the live public catalog. Other provider adapters and routing chat through the selected model remain open.
+
+- [x] Fetch the OpenRouter catalog live and read pricing, context, tool and modality metadata.
+- [x] Treat a model as free only when both reported prices are known and zero; never infer free from a name or a suffix.
+- [x] Deterministic free-model selection (explicit `:free` variants, then tool support, then context) with no hardcoded model IDs.
+- [x] Persist non-secret connection metadata in SQLite and keep API keys in the OS keyring only.
+- [x] Provider panel with key storage, connection test, live catalog refresh and free-model selection.
+- [x] Unit tests for parsing, free detection, selection and URL validation, plus a live catalog test.
+- [ ] Add Gemini, DeepSeek, Hugging Face and OpenAI-compatible adapters.
+- [ ] Route chat and agent runs through the selected provider and model.
+- [ ] Add fallback chains that never switch to a paid model silently.
+- [ ] Re-check provider limits and pricing at release time and record the checked date.
+
+**Evidence:** On 2026-12-05 the public catalog at `https://openrouter.ai/api/v1/models` returned 464 models, 16 priced at zero for both input and output. Free availability and limits change, so the app re-reads them instead of hardcoding a ranking.
+
 ## M5 — First-party Miyori cloud service (separate infrastructure milestone)
 
 The current remote connection can use a Goose server the user controls or a hosted provider. Miyori does **not** yet operate its own cloud fleet. A first-party service requires more than a URL field:
