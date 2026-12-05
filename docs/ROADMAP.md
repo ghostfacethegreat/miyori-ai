@@ -50,15 +50,21 @@ This roadmap is milestone-based. Each phase should finish with a working user jo
 
 ## M3 — Companion identity and profile experience
 
-- [ ] Define a versioned, documented companion profile format.
-- [ ] Build a searchable local companion library with clear identity cards.
-- [ ] Add a companion profile view for name, tagline, description, personality, tags, and configuration.
-- [ ] Create and edit a companion without manually editing source files.
-- [ ] Connect a selected companion profile to a chat session.
-- [ ] Keep profile data separate from Goose provider credentials and private agent configuration.
-- [ ] Add import/export and validation for profile files.
+**First vertical slice:** the development branch now contains a local companion library and profile metadata editor.
 
-**Exit:** a user can create, edit, select, export, and use one companion profile without breaking existing sessions.
+- [x] Define the first versioned profile data contract: name, tagline, description, personality notes, tags, optional avatar path, and voice ID.
+- [x] Persist profiles in Miyori-owned SQLite storage through Rust commands and a schema migration.
+- [x] Add a searchable local companion library with create, edit, and delete flows.
+- [x] Add JSON profile import/export and backend validation.
+- [x] Keep profile records separate from Goose provider credentials and private agent configuration.
+- [ ] Associate the selected profile with a conversation/session and restore that selection on restart.
+- [ ] Map supported profile instructions into Goose through a documented session/configuration surface, with an explicit preview of what will be sent.
+- [ ] Add native Apple Silicon verification for profile CRUD, migration, import/export, and app restart.
+- [ ] Add avatar asset picking/validation after a renderer format is selected.
+
+**Current limitation:** this slice stores identity metadata only. It does not yet change Goose's system instructions, model/provider configuration, permissions, avatar rendering, or voice playback. The UI states this directly.
+
+**Exit:** a user can create, edit, select, export, and use a companion profile in a chat session without exposing credentials or changing agent permissions.
 
 ## M4 — Avatar, voice, and inspectable customization
 
