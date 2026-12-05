@@ -77,7 +77,6 @@ fn resolve_permission(
     acp::resolve_permission(Arc::clone(&state), request_id, option_id)
 }
 
-
 #[tauri::command]
 async fn list_companion_profiles(
     state: tauri::State<'_, Arc<AppState>>,
