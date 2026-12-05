@@ -675,7 +675,7 @@ export default function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand-lockup">
-          <div className="brand-mark"><span>月</span></div>
+          <div className="brand-mark"><img src="/brand/miyori-badge.png" alt="" /></div>
           <div className="brand-copy"><strong>miyori</strong><span>YOUR AI COMPANION</span></div>
           <button className="icon-button sidebar-more" aria-label="More options"><MoreHorizontal size={18} /></button>
         </div>
@@ -743,7 +743,7 @@ export default function App() {
             <p>{gooseReady ? goose?.message : localRuntime?.available ? localRuntime.message : goose?.message ?? "Looking for a local model"}</p>
           </div>
           <button className="nav-item settings-item" onClick={() => setShowAgentSettings(true)}><Settings2 size={17} /><span>Settings</span></button>
-          <div className="profile-row"><div className="profile-avatar">月</div><div className="profile-meta"><strong>{activeCompanion?.name ?? "Miyori"}</strong><span>Your companion</span></div><ChevronDown size={15} className="muted-icon" /></div>
+          <div className="profile-row"><div className="profile-avatar"><img src="/brand/miyori-badge.png" alt="" /></div><div className="profile-meta"><strong>{activeCompanion?.name ?? "Miyori"}</strong><span>Your companion</span></div><ChevronDown size={15} className="muted-icon" /></div>
         </div>
       </aside>
 
@@ -775,7 +775,7 @@ export default function App() {
                   {!activeAvatarPath && (
                     <div className="companion-orb-wrap">
                       <div className="orb-glow" />
-                      <div className="companion-orb"><div className="orb-spark spark-one" /><div className="orb-spark spark-two" /><div className="orb-moon">月</div><div className="orb-ring ring-one" /><div className="orb-ring ring-two" /></div>
+                      <div className="companion-orb"><div className="orb-spark spark-one" /><div className="orb-spark spark-two" /><div className="orb-moon"><img src="/brand/miyori-badge.png" alt="" /></div><div className="orb-ring ring-one" /><div className="orb-ring ring-two" /></div>
                       <span className="orbit-star star-a">✦</span><span className="orbit-star star-b">✧</span>
                     </div>
                   )}
@@ -798,7 +798,7 @@ export default function App() {
                   const isTyping = streaming && index === messages.length - 1 && message.role === "assistant" && !message.content;
                   return (
                     <article className={`message-row ${message.role}`} key={message.id}>
-                      {message.role === "assistant" && <div className="message-avatar">{activeCompanion?.name.trim().charAt(0) ?? "月"}</div>}
+                      {message.role === "assistant" && <div className="message-avatar">{activeCompanion?.name.trim() ? activeCompanion.name.trim().charAt(0).toUpperCase() : <img src="/brand/miyori-badge.png" alt="" />}</div>}
                       <div className={`message-content ${message.role}`}>
                         <div className="message-author-line">
                           <div className="message-author">{message.role === "assistant" ? (activeCompanion?.name.toUpperCase() ?? "MIYORI") : "YOU"}</div>

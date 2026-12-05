@@ -3,10 +3,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/miyori-mascot.webp" alt="Miyori's official anime mascot artwork" width="240">
+  <img src="docs/assets/miyori-badge.png" alt="Miyori's official mascot badge" width="180">
 </p>
 
-<p align="center"><sub>Miyori's mascot and visual reference for the companion experience.</sub></p>
+<p align="center"><sub>Miyori's mascot badge. The full artwork is the visual reference for the companion and future VRM.</sub></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8f72ce.svg" alt="MIT license"></a>
