@@ -214,10 +214,13 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
         throw new Error("The file must contain one companion profile JSON object.");
       }
       const root = parsed as Record<string, unknown>;
-      const source =
-        root.profile && typeof root.profile === "object" && !Array.isArray(root.profile)
-          ? (root.profile as Record<string, unknown>)
-          : root;
+      if (root.kind !== "miyori-companion-profile" || root.schemaVersion !== 1) {
+        throw new Error("Unsupported companion profile format. Import a Miyori profile exported with schema version 1.");
+      }
+      if (!root.profile || typeof root.profile !== "object" || Array.isArray(root.profile)) {
+        throw new Error("The companion profile file is missing its profile object.");
+      }
+      const source = root.profile as Record<string, unknown>;
       const profile: ProfileInput = {
         name: asString(source.name).trim(),
         tagline: asString(source.tagline),
