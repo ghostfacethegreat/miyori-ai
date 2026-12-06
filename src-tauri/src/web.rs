@@ -218,7 +218,89 @@ pub fn app(state: WebState, dist: PathBuf) -> Router {
     if std::env::var_os("MIYORI_DEV").is_some() {
         router = router.layer(CorsLayer::permissive());
     }
+    if state.token.is_some() {
+        router = router.layer(middleware::from_fn_with_state(state.clone(), guard_avatars));
+    }
     router.layer(TraceLayer::new_for_http())
+}
+
+/// Length-independent token comparison so checks do not leak where two
+/// tokens first differ.
+fn token_matches(supplied: Option<&str>, expected: &str) -> bool {
+    let Some(supplied) = supplied else {
+        return false;
+    };
+    let (a, b) = (supplied.as_bytes(), expected.as_bytes());
+    let mut diff = (a.len() ^ b.len()) as u8;
+    for i in 0..a.len().max(b.len()) {
+        diff |= a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0);
+    }
+    diff == 0
+}
+
+fn header_token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .map(str::to_string)
+        .or_else(|| {
+            headers
+                .get("x-miyori-token")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string)
+        })
+}
+
+fn query_token(uri: &axum::http::Uri) -> Option<String> {
+    let query = uri.query()?;
+    for pair in query.split('&') {
+        if let Some(value) = pair.strip_prefix("token=") {
+            return Some(percent_decode(value));
+        }
+    }
+    None
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' if index + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(byte) => {
+                        decoded.push(byte);
+                        index += 3;
+                    }
+                    Err(_) => {
+                        decoded.push(b'%');
+                        index += 1;
+                    }
+                }
+            }
+            b'+' => {
+                decoded.push(b' ');
+                index += 1;
+            }
+            byte => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+fn unauthorized() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({ "error": "A valid Miyori server token is required." })),
+    )
+        .into_response()
 }
 
 async fn require_token(
@@ -230,24 +312,44 @@ async fn require_token(
     let Some(expected) = &state.token else {
         return next.run(request).await;
     };
-    let supplied = headers
-        .get("authorization")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .map(str::trim)
-        .or_else(|| {
-            headers
-                .get("x-miyori-token")
-                .and_then(|value| value.to_str().ok())
-        });
-    if supplied == Some(expected.as_str()) {
+    let supplied = header_token(&headers).or_else(|| {
+        // EventSource cannot send headers, so the event stream (only)
+        // also accepts the token as a query parameter. (Inside the nested
+        // /api router the URI path has the prefix stripped.)
+        if request.uri().path().ends_with("/events") {
+            query_token(request.uri())
+        } else {
+            None
+        }
+    });
+    if token_matches(supplied.as_deref(), expected) {
         next.run(request).await
     } else {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "A valid Miyori server token is required." })),
-        )
-            .into_response()
+        unauthorized()
+    }
+}
+
+/// Avatar files are served outside the `/api` router; when a token is set
+/// they get the same protection (header, or `?token=` for loaders that
+/// cannot send headers).
+async fn guard_avatars(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path();
+    if !path.starts_with("/avatars") {
+        return next.run(request).await;
+    }
+    let Some(expected) = &state.token else {
+        return next.run(request).await;
+    };
+    let supplied = header_token(&headers).or_else(|| query_token(request.uri()));
+    if token_matches(supplied.as_deref(), expected) {
+        next.run(request).await
+    } else {
+        unauthorized()
     }
 }
 
@@ -1421,6 +1523,66 @@ mod tests {
             .expect("request");
         let response = app.oneshot(request).await.expect("response");
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn query_token_unlocks_only_headerless_transports_and_avatars() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("db");
+        db::initialize(&pool).await.expect("migrations");
+        let state = WebState::new(pool, Some("test-token".to_string()));
+        let app = app(state, PathBuf::from("dist"));
+
+        // EventSource cannot send headers, so /api/events accepts ?token=.
+        let request = Request::builder()
+            .uri("/api/events?token=test-token")
+            .body(Body::empty())
+            .expect("request");
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let request = Request::builder()
+            .uri("/api/events?token=wrong")
+            .body(Body::empty())
+            .expect("request");
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // The query token must not unlock ordinary JSON API routes.
+        let request = Request::builder()
+            .uri("/api/sessions?token=test-token")
+            .body(Body::empty())
+            .expect("request");
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // Avatars sit outside /api but get the same guard when a token set.
+        let request = Request::builder()
+            .uri("/avatars/missing.vrm")
+            .body(Body::empty())
+            .expect("request");
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        let request = Request::builder()
+            .uri("/avatars/missing.vrm?token=test-token")
+            .body(Body::empty())
+            .expect("request");
+        let response = app.oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn token_matching_is_exact_and_length_safe() {
+        assert!(token_matches(Some("secret"), "secret"));
+        assert!(!token_matches(Some("secret"), "secre"));
+        assert!(!token_matches(Some("secre"), "secret"));
+        assert!(!token_matches(Some("secret!"), "secret"));
+        assert!(!token_matches(None, "secret"));
+        assert!(!token_matches(Some(""), "secret"));
     }
 
     #[tokio::test]

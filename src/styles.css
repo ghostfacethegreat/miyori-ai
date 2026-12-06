@@ -192,6 +192,10 @@ h1 em { font-style: normal; color: #c8aaff; }
 .permission-empty { width: 100%; margin: 0; color: #a89db6; font-size: 11px; line-height: 1.6; }
 .permission-secondary { margin-top: 12px; border: 0; color: #9f94af; background: transparent; font-size: 10px; cursor: pointer; }
 .permission-secondary:hover { color: #ded0f5; }
+.token-input { width: 100%; padding: 10px 12px; border: 1px solid rgba(201,178,245,.22); border-radius: 9px; background: rgba(12,10,18,.34); color: #f0e9f9; font-size: 12px; outline: 0; }
+.token-input:focus { border-color: rgba(201,178,245,.5); }
+.token-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.token-actions .permission-secondary { margin-top: 0; margin-right: auto; }
 
 @media (prefers-reduced-motion: reduce) {
   .send-button:hover:not(:disabled), .permission-option:hover:not(:disabled) { transform: none; }

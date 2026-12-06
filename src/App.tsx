@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { invoke, listen, open } from "./lib/bridge";
+import {
+  UNAUTHORIZED_EVENT,
+  invoke,
+  isBrowser,
+  listen,
+  open,
+  setServerToken,
+} from "./lib/bridge";
 import CompanionLibrary from "./components/CompanionLibrary";
 import AgentSettingsModal from "./components/AgentSettingsModal";
 import VrmStudio from "./components/VrmStudio";
@@ -23,6 +30,7 @@ import {
   FolderOpen,
   Gauge,
   Heart,
+  KeyRound,
   Layers3,
   MessageCircle,
   MoreHorizontal,
@@ -121,6 +129,20 @@ export default function App() {
   const transcriptRequestRef = useRef(0);
   const permissionSessionRef = useRef<string | null>(null);
   const permissionDialogRef = useRef<HTMLDivElement>(null);
+  const [showTokenPrompt, setShowTokenPrompt] = useState(false);
+  const [tokenDraft, setTokenDraft] = useState("");
+  const [tokenPromptDismissed, setTokenPromptDismissed] = useState(false);
+
+  // When the server runs with MIYORI_SERVER_TOKEN, API calls answer 401
+  // until the browser has the token. Offer the prompt once per dismissal.
+  useEffect(() => {
+    if (!isBrowser) return;
+    const onUnauthorized = () => {
+      if (!tokenPromptDismissed) setShowTokenPrompt(true);
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, [tokenPromptDismissed]);
 
   useEffect(() => {
     sessionsRef.current = sessions;
@@ -1098,7 +1120,58 @@ export default function App() {
         />
       )}
 
-      {permissionRequest && (
+      {showTokenPrompt && isBrowser && (
+        <div className="modal-backdrop">
+          <form
+            className="permission-dialog token-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="token-title"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setServerToken(tokenDraft.trim());
+              window.location.reload();
+            }}
+          >
+            <div className="permission-header">
+              <div className="permission-badge"><KeyRound size={18} /></div>
+              <div>
+                <div className="permission-eyebrow">SERVER TOKEN REQUIRED</div>
+                <h2 id="token-title">This Miyori server is protected</h2>
+              </div>
+            </div>
+            <p className="permission-detail">
+              The server was started with <code>MIYORI_SERVER_TOKEN</code>. Paste the same
+              token to continue. It is kept only in this browser tab&apos;s session storage
+              and sent to this server — never stored in the database.
+            </p>
+            <input
+              className="token-input"
+              type="password"
+              autoComplete="off"
+              autoFocus
+              placeholder="Server token"
+              value={tokenDraft}
+              onChange={(event) => setTokenDraft(event.target.value)}
+              aria-label="Server token"
+            />
+            <div className="token-actions">
+              <button
+                type="button"
+                className="permission-secondary"
+                onClick={() => { setShowTokenPrompt(false); setTokenPromptDismissed(true); }}
+              >
+                Not now
+              </button>
+              <button type="submit" className="permission-option allow" disabled={!tokenDraft.trim()}>
+                Connect
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {permissionRequest && !isBrowser && (
         <div className="modal-backdrop">
           <div className="permission-dialog" role="dialog" aria-modal="true" aria-labelledby="permission-title" ref={permissionDialogRef} tabIndex={-1}>
             <div className="permission-header">

@@ -16,12 +16,75 @@ export const isBrowser =
 
 let lastChatSessionId: string | null = null;
 
+// ── Server token (only needed when the server runs with a token) ──────────
+
+export const SERVER_TOKEN_STORAGE_KEY = "miyori.serverToken";
+export const UNAUTHORIZED_EVENT = "miyori:unauthorized";
+
+export function getServerToken(): string | null {
+  try {
+    return typeof window !== "undefined"
+      ? window.sessionStorage.getItem(SERVER_TOKEN_STORAGE_KEY)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setServerToken(token: string): void {
+  try {
+    if (typeof window === "undefined") return;
+    if (token) window.sessionStorage.setItem(SERVER_TOKEN_STORAGE_KEY, token);
+    else window.sessionStorage.removeItem(SERVER_TOKEN_STORAGE_KEY);
+  } catch {
+    // Storage can be unavailable (private mode); the token then only lasts
+    // for this page load via the ?token= capture below.
+  }
+}
+
+/** Accept `?token=…` once (e.g. from `miyori start --open` on a tokened
+ * server), keep it for the tab session, and strip it from the URL. */
+function captureTokenFromUrl(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const url = new URL(window.location.href);
+    const token = url.searchParams.get("token");
+    if (!token) return;
+    setServerToken(token);
+    url.searchParams.delete("token");
+    window.history.replaceState(null, "", url.toString());
+  } catch {
+    // Leave the URL alone if anything about it is unusual.
+  }
+}
+
+captureTokenFromUrl();
+
+function authHeaders(headers: Headers = new Headers()): Headers {
+  const token = getServerToken();
+  if (token && !headers.has("authorization")) {
+    headers.set("authorization", `Bearer ${token}`);
+  }
+  return headers;
+}
+
+/** For transports that cannot send headers (EventSource, avatar fetches). */
+function tokenQuery(): string {
+  const token = getServerToken();
+  return token ? `?token=${encodeURIComponent(token)}` : "";
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
+  const headers = authHeaders(new Headers(init.headers));
   if (init.body !== undefined && !(init.body instanceof FormData) && !headers.has("content-type")) {
     headers.set("content-type", "application/json");
   }
   const response = await fetch(`${API}${path}`, { ...init, headers });
+  if (response.status === 401 && typeof window !== "undefined") {
+    // The app listens for this and offers a token prompt instead of
+    // leaving the user with a wall of failed requests.
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  }
   const text = await response.text();
   let parsed: unknown = null;
   if (text) {
@@ -66,7 +129,12 @@ export async function invoke<T = unknown>(command: string, args?: Args): Promise
     case "test_agent_connection":
       return request<T>("/agent/test", { method: "POST" });
     case "use_local_agent_runtime":
-      return null as T;
+      // Never report success for a switch that did not happen. The browser
+      // build has no Goose runtime to switch to; on-device chat is selected
+      // by starting an on-device conversation.
+      throw new Error(
+        "The browser build has no local agent runtime to switch to. Start an on-device chat instead.",
+      );
     case "detect_local_runtime":
       return request<T>("/runtime/local");
     case "start_local_runtime":
@@ -240,7 +308,7 @@ export async function invoke<T = unknown>(command: string, args?: Args): Promise
     case "synthesize_voice": {
       const response = await fetch(`${API}/voice/speak`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: authHeaders(new Headers({ "content-type": "application/json" })),
         body: jsonBody({ text: args?.text }),
       });
       if (!response.ok) {
@@ -284,7 +352,7 @@ let source: EventSource | null = null;
 
 function ensureSource(): EventSource {
   if (source) return source;
-  source = new EventSource(`${API}/events`);
+  source = new EventSource(`${API}/events${tokenQuery()}`);
   for (const eventName of listeners.keys()) {
     attach(eventName);
   }
@@ -378,6 +446,16 @@ export function pickFile(accept: string): Promise<File | null> {
       },
       { once: true },
     );
+    // Without this, cancelling the picker leaves the caller's promise
+    // pending forever (import flows silently hang).
+    input.addEventListener(
+      "cancel",
+      () => {
+        input.remove();
+        resolve(null);
+      },
+      { once: true },
+    );
     input.click();
   });
 }
@@ -401,5 +479,5 @@ export function convertFileSrc(path: string): string {
   if (!path) return path;
   if (/^(https?:|blob:|data:)/i.test(path)) return path;
   const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-  return `/avatars/${encodeURIComponent(name)}`;
+  return `/avatars/${encodeURIComponent(name)}${tokenQuery()}`;
 }
