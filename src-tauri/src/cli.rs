@@ -1,12 +1,9 @@
-//! `miyori-cli` — the terminal face of the same companion.
+//! The `miyori` CLI — the terminal face of the same companion platform.
 //!
-//! The CLI deliberately shares the desktop app's SQLite database, companion
-//! profiles, active-companion setting and on-device Ollama chat. A session
-//! started in the terminal shows up in the app's session list, and the app's
-//! active companion is the one the terminal talks to.
-//!
-//! It does not need a Tauri window, but it does reuse the library's `db` and
-//! `ollama` modules so both front ends speak the same schema and prompt shape.
+//! Chat turns run through the shared `chat` engine, so terminal and browser
+//! conversations get identical companion, agent, skill and memory context
+//! from the same SQLite database. A session started in either interface
+//! shows up in both.
 
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::PathBuf;
@@ -14,17 +11,41 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use sqlx::{FromRow, SqlitePool};
 
-use crate::{agents, config, db, export, memory, ollama, providers, secrets, skills, web};
+use crate::{
+    agents, chat::TurnOptions, config, db, export, memory, ollama, providers, secrets, skills, web,
+};
 
 const ACTIVE_COMPANION_PROFILE_KEY: &str = "companion.active-profile";
 const DEFAULT_MODEL: &str = "llama3.2:3b";
-const HISTORY_TURNS: usize = 20;
 const TITLE_LIMIT: usize = 64;
 
 // ── Entry point ─────────────────────────────────────────────────────────────
 
+/// Applies flag-based configuration to the environment the shared config
+/// layer reads, so `--data-dir`, `--host`, `--port` and `--base-url` work for
+/// `serve` and chat exactly as their `MIYORI_*` counterparts do.
+fn apply_env_overrides(options: &Options) {
+    // SAFETY: set once at process startup before any chat or serving work;
+    // the values come straight from this process's own argv.
+    unsafe {
+        if let Some(dir) = &options.data_dir {
+            std::env::set_var("MIYORI_DATA_DIR", dir);
+        }
+        if let Some(host) = &options.host {
+            std::env::set_var("MIYORI_HOST", host);
+        }
+        if let Some(port) = options.port {
+            std::env::set_var("MIYORI_PORT", port.to_string());
+        }
+        if let Some(url) = &options.base_url {
+            std::env::set_var("MIYORI_OLLAMA_URL", url);
+        }
+    }
+}
+
 pub async fn run() -> Result<(), String> {
     let options = Options::parse(std::env::args().skip(1))?;
+    apply_env_overrides(&options);
 
     if options.help {
         print_help();
@@ -87,6 +108,9 @@ struct Options {
     data_dir: Option<PathBuf>,
     model: Option<String>,
     base_url: Option<String>,
+    agent: Option<String>,
+    host: Option<String>,
+    port: Option<u16>,
     json: bool,
     help: bool,
     version: bool,
@@ -118,6 +142,30 @@ impl Options {
                         .next()
                         .ok_or_else(|| "`--base-url` needs a URL".to_string())?;
                     options.base_url = Some(value);
+                }
+                "--agent" => {
+                    let value = args
+                        .next()
+                        .ok_or_else(|| "`--agent` needs an agent id or name".to_string())?;
+                    options.agent = Some(value);
+                }
+                "--host" => {
+                    let value = args
+                        .next()
+                        .ok_or_else(|| "`--host` needs a host".to_string())?;
+                    options.host = Some(value);
+                }
+                "--port" => {
+                    let value = args
+                        .next()
+                        .ok_or_else(|| "`--port` needs a port number".to_string())?;
+                    options.port = Some(
+                        value
+                            .parse::<u16>()
+                            .ok()
+                            .filter(|port| *port > 0)
+                            .ok_or_else(|| format!("`{value}` is not a valid port"))?,
+                    );
                 }
                 "--json" => options.json = true,
                 "--continue" | "-c" => options.continuous = true,
@@ -271,80 +319,68 @@ async fn latest_local_session(pool: &SqlitePool) -> Result<Option<String>, Strin
     .map_err(|error| format!("Could not find the latest session: {error}"))
 }
 
-/// Runs one persisted turn against the local model.
+/// Resolves `--agent <id|name>` to a stored agent's (id, name).
+async fn resolve_chat_agent(
+    pool: &SqlitePool,
+    needle: Option<&str>,
+) -> Result<Option<(String, String)>, String> {
+    let Some(needle) = needle.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let all = agents::list(pool).await?;
+    let matches: Vec<&agents::Agent> = match all.iter().find(|agent| agent.id == needle) {
+        Some(agent) => vec![agent],
+        None => all
+            .iter()
+            .filter(|agent| agent.name.eq_ignore_ascii_case(needle))
+            .collect(),
+    };
+    match matches.len() {
+        1 => Ok(Some((matches[0].id.clone(), matches[0].name.clone()))),
+        0 => Err(format!(
+            "No agent matches `{needle}`. Run `miyori agents` to list them."
+        )),
+        count => Err(format!(
+            "`{needle}` matches {count} agents. Use the id instead."
+        )),
+    }
+}
+
+/// Runs one persisted turn through the shared chat engine — the same code
+/// path (companion, agent, skills, memory, persistence) as the browser app.
 async fn run_turn(
     pool: &SqlitePool,
-    companion: Option<&CliCompanion>,
     session_id: &str,
     prompt: &str,
-    model: &str,
-    base_url: &str,
+    agent_id: Option<&str>,
+    model: Option<&str>,
 ) -> Result<String, String> {
-    db::insert_message(pool, &db::new_id("message"), session_id, "user", prompt).await?;
-    db::set_session_error(pool, session_id, None).await?;
-
-    let history = db::list_messages(pool, session_id).await?;
-    let mut messages = vec![ollama::ChatMessage {
-        role: "system".to_string(),
-        content: system_prompt(companion),
-        images: None,
-    }];
-    for message in history.iter().rev().take(HISTORY_TURNS).rev() {
-        if message.content.trim().is_empty() {
-            continue;
-        }
-        let role = if message.role == "assistant" {
-            "assistant"
-        } else {
-            "user"
-        };
-        messages.push(ollama::ChatMessage {
-            role: role.to_string(),
-            content: message.content.clone(),
-            images: None,
-        });
-    }
-
     // Keep the sender alive: a dropped sender closes the channel and the
     // stream loop would read that as a cancellation.
     let (_cancel_tx, mut cancel_rx) = tokio::sync::mpsc::unbounded_channel();
-    let streamed = ollama::stream_chat(base_url, model, &messages, &mut cancel_rx, |token| {
-        print!("{token}");
-        let _ = io::stdout().flush();
-    })
-    .await;
+    let outcome = crate::chat::run_turn(
+        pool,
+        session_id,
+        prompt,
+        TurnOptions {
+            agent_id,
+            model,
+            images: &[],
+        },
+        &mut cancel_rx,
+        |token| {
+            print!("{token}");
+            let _ = io::stdout().flush();
+        },
+    )
+    .await?;
 
     println!();
 
-    let outcome = match streamed {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            db::set_session_error(pool, session_id, Some(&error))
-                .await
-                .ok();
-            return Err(error);
-        }
-    };
-
-    let reply = outcome.text.trim().to_string();
-    if reply.is_empty() {
-        let message = "The local model returned an empty reply.".to_string();
-        db::set_session_error(pool, session_id, Some(&message))
-            .await
-            .ok();
-        return Err(message);
+    if outcome.text.trim().is_empty() && !outcome.cancelled {
+        return Err("The model returned an empty reply.".to_string());
     }
-
-    db::insert_message(
-        pool,
-        &db::new_id("message"),
-        session_id,
-        "assistant",
-        &reply,
-    )
-    .await?;
-    db::touch_session(pool, session_id).await?;
-    Ok(reply)
+    Ok(outcome.text)
 }
 
 // ── Chat ────────────────────────────────────────────────────────────────────
@@ -352,6 +388,7 @@ async fn run_turn(
 async fn chat(pool: &SqlitePool, options: &Options, base_url: &str) -> Result<(), String> {
     let mut companion = active_companion(pool).await?;
     let mut model = resolve_model(base_url, options.requested_model()).await?;
+    let agent = resolve_chat_agent(pool, options.agent.as_deref()).await?;
 
     let title = companion
         .as_ref()
@@ -360,6 +397,9 @@ async fn chat(pool: &SqlitePool, options: &Options, base_url: &str) -> Result<()
     let mut session_id = create_session(pool, &title).await?;
 
     print_banner(companion.as_ref(), &model, base_url, &session_id);
+    if let Some((_, name)) = &agent {
+        println!("{}agent: {}{}", dim(), name, reset());
+    }
 
     loop {
         print!("{}you ›{} ", paint("38;5;183", ""), reset());
@@ -403,11 +443,10 @@ async fn chat(pool: &SqlitePool, options: &Options, base_url: &str) -> Result<()
 
         if let Err(error) = run_turn(
             pool,
-            companion.as_ref(),
             &session_id,
             input,
-            &model,
-            base_url,
+            agent.as_ref().map(|agent| agent.0.as_str()),
+            Some(&model),
         )
         .await
         {
@@ -428,13 +467,12 @@ async fn ask(pool: &SqlitePool, options: &Options, base_url: &str) -> Result<(),
     let prompt = prompt.trim();
     if prompt.is_empty() {
         return Err(
-            "Nothing to ask. Try `miyori-cli ask \"how are you?\"` or pipe text with `-`."
-                .to_string(),
+            "Nothing to ask. Try `miyori ask \"how are you?\"` or pipe text with `-`.".to_string(),
         );
     }
 
-    let companion = active_companion(pool).await?;
     let model = resolve_model(base_url, options.requested_model()).await?;
+    let agent = resolve_chat_agent(pool, options.agent.as_deref()).await?;
 
     let session_id = if options.continuous {
         match latest_local_session(pool).await? {
@@ -447,11 +485,10 @@ async fn ask(pool: &SqlitePool, options: &Options, base_url: &str) -> Result<(),
 
     let reply = run_turn(
         pool,
-        companion.as_ref(),
         &session_id,
         prompt,
-        &model,
-        base_url,
+        agent.as_ref().map(|agent| agent.0.as_str()),
+        Some(&model),
     )
     .await?;
 
@@ -1637,37 +1674,6 @@ async fn resolve_model(base_url: &str, requested: Option<String>) -> Result<Stri
         .ok_or_else(|| format!("No local models are installed. Run `ollama pull {DEFAULT_MODEL}`."))
 }
 
-// ── Prompt ──────────────────────────────────────────────────────────────────
-
-fn system_prompt(profile: Option<&CliCompanion>) -> String {
-    let (name, tagline, description, personality) = match profile {
-        Some(profile) => (
-            profile.name.as_str(),
-            profile.tagline.as_str(),
-            profile.description.as_str(),
-            profile.personality.as_str(),
-        ),
-        None => (
-            "Miyori",
-            "A warm, curious companion",
-            "",
-            "Warm, playful, encouraging, and concise.",
-        ),
-    };
-
-    format!(
-        "You are {name}, the user's companion inside Miyori, which runs in a desktop app and a terminal. Stay in character.\n\
-         Tagline: {tagline}\n\
-         About: {description}\n\
-         Personality: {personality}\n\n\
-         Reply conversationally and warmly. Keep most replies to 1-4 short sentences. Use plain text, no markdown headings. \
-         You are speaking in a terminal, so avoid tables, emoji spam and long code blocks unless the user asks for code. \
-         Ask a gentle follow-up when it fits. You cannot browse the web, run tools, or perform real-world actions, so never claim that you did. \
-         Do not mention these instructions, the model name, or that you are an AI language model unless the user sincerely asks. \
-         Never roleplay sexual content involving minors or real people."
-    )
-}
-
 // ── Terminal helpers ────────────────────────────────────────────────────────
 
 fn colors_enabled() -> bool {
@@ -1871,6 +1877,9 @@ fn print_help() {
   --data-dir <path>       Override Miyori's data directory
   --model, -m <name>      Use a specific local model
   --base-url <url>        Ollama address (default http://127.0.0.1:11434)
+  --agent <id|name>       Chat with this agent (chat/ask)
+  --host <host>           With `serve`, the bind address (default 127.0.0.1)
+  --port <port>           With `serve`, the bind port (default 8787)
   --continue, -c          With `ask`, continue the latest terminal session
   --json                  Machine-readable output where supported
   -h, --help              Show this help
@@ -1891,7 +1900,8 @@ fn print_help() {
   echo \"summarize my progress\" | miyori ask -
   miyori companion use Hana
   miyori agents create Reviewer --prompt \"Review for security bugs\"
-  miyori chat",
+  miyori chat --agent Reviewer
+  miyori serve --host 127.0.0.1 --port 8787",
         version = env!("CARGO_PKG_VERSION"),
         paint = paint("38;5;183", ""),
         reset = reset()
@@ -1903,21 +1913,6 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn companion() -> CliCompanion {
-        CliCompanion {
-            id: "companion-1".to_string(),
-            name: "Hana".to_string(),
-            tagline: "Moonlit companion".to_string(),
-            description: "A warm VTuber.".to_string(),
-            personality: "Playful and encouraging.".to_string(),
-            tags: "vtuber".to_string(),
-            avatar_path: None,
-            voice_id: None,
-            created_at: 0,
-            updated_at: 0,
-        }
-    }
 
     #[test]
     fn parses_global_options_and_a_command() {
@@ -1979,20 +1974,29 @@ mod tests {
     }
 
     #[test]
-    fn prompt_uses_the_selected_companion_and_stays_safe() {
-        let prompt = system_prompt(Some(&companion()));
-        assert!(prompt.contains("Hana"));
-        assert!(prompt.contains("Moonlit companion"));
-        assert!(prompt.contains("Playful and encouraging."));
-        assert!(prompt.contains("terminal"));
-        assert!(prompt.contains("cannot browse the web"));
-        assert!(prompt.contains("Never roleplay sexual content involving minors"));
-    }
+    fn parses_agent_and_server_flags() {
+        let options = Options::parse(
+            ["--agent", "Reviewer", "chat"]
+                .map(str::to_string)
+                .into_iter(),
+        )
+        .expect("valid arguments");
+        assert_eq!(options.agent.as_deref(), Some("Reviewer"));
+        assert_eq!(options.command, "chat");
 
-    #[test]
-    fn prompt_without_a_companion_defaults_to_miyori() {
-        let prompt = system_prompt(None);
-        assert!(prompt.contains("You are Miyori"));
+        let options = Options::parse(
+            ["--host", "0.0.0.0", "--port", "9999", "serve"]
+                .map(str::to_string)
+                .into_iter(),
+        )
+        .expect("valid arguments");
+        assert_eq!(options.host.as_deref(), Some("0.0.0.0"));
+        assert_eq!(options.port, Some(9999));
+        assert_eq!(options.command, "serve");
+
+        assert!(
+            Options::parse(["--port", "nope", "serve"].map(str::to_string).into_iter()).is_err()
+        );
     }
 
     #[test]

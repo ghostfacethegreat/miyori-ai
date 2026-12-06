@@ -510,6 +510,79 @@ mod tests {
         assert!(error.contains("legacy desktop agent runtime"), "{error}");
     }
 
+    #[tokio::test]
+    async fn system_prompt_assembles_companion_agent_skills_and_memory() {
+        use sqlx::sqlite::SqlitePoolOptions;
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("db");
+        db::initialize(&pool).await.expect("migrations");
+        skills::ensure_builtins(&pool).await.expect("builtins");
+
+        let companion = companions::create(
+            &pool,
+            &companions::CompanionInput {
+                name: "Hana".to_string(),
+                personality: "Sunshine codename HANA-PEPPER".to_string(),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("companion");
+        companions::set_active(&pool, Some(&companion.id))
+            .await
+            .expect("activate");
+
+        memory::create(
+            &pool,
+            &memory::MemoryInput {
+                scope: "global".to_string(),
+                content: "User likes tea, codename GLOBAL-TEA".to_string(),
+                source: "user".to_string(),
+            },
+        )
+        .await
+        .expect("global memory");
+        memory::create(
+            &pool,
+            &memory::MemoryInput {
+                scope: format!("companion:{}", companion.id),
+                content: "Companion memory codename COMPANION-ROSE".to_string(),
+                source: "user".to_string(),
+            },
+        )
+        .await
+        .expect("companion memory");
+
+        let agent = agents::create(
+            &pool,
+            &agents::AgentInput {
+                name: "Reviewer".to_string(),
+                description: String::new(),
+                system_prompt: "Review carefully, codename AGENT-PROMPT".to_string(),
+                model: None,
+                provider: None,
+                skills: "code-review".to_string(),
+            },
+        )
+        .await
+        .expect("agent");
+
+        let prompt = system_prompt(&pool, Some(&agent.id))
+            .await
+            .expect("system prompt");
+        assert!(prompt.contains("HANA-PEPPER"), "{prompt}");
+        assert!(prompt.contains("AGENT-PROMPT"), "{prompt}");
+        assert!(prompt.contains("GLOBAL-TEA"), "{prompt}");
+        assert!(prompt.contains("COMPANION-ROSE"), "{prompt}");
+        assert!(
+            prompt.contains("prioritize correctness, security, data loss"),
+            "code-review skill missing: {prompt}"
+        );
+    }
+
     #[test]
     fn image_validation_accepts_data_urls_and_rejects_junk() {
         let good = "data:image/jpeg;base64,/9j/4AAQ".to_string();
