@@ -37,12 +37,14 @@ import {
   MessageCircle,
   Mic,
   MicOff,
+  Moon,
   Paperclip,
   Plus,
   Settings2,
   ShieldCheck,
   Sparkles,
   Square,
+  Sun,
   WandSparkles,
   Volume2,
   VolumeX,
@@ -96,6 +98,13 @@ import {
   transcriptFromEvent,
   type SpeechRecognitionLike,
 } from "./lib/speech";
+import {
+  applyTheme,
+  nextTheme,
+  readStoredTheme,
+  storeTheme,
+  type MiyoriTheme,
+} from "./lib/theme";
 
 type AttachedImage = { id: string; name: string; dataUrl: string };
 
@@ -173,6 +182,7 @@ export default function App() {
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
+  const [theme, setTheme] = useState<MiyoriTheme>(() => readStoredTheme());
   const [speechSupported] = useState(() => speechRecognitionSupported());
   const [voiceListening, setVoiceListening] = useState(false);
   const [handsFree, setHandsFree] = useState(false);
@@ -232,6 +242,11 @@ export default function App() {
       cameraStreamRef.current = null;
     };
   }, [showCamera]);
+
+  useEffect(() => {
+    applyTheme(theme);
+    storeTheme(theme);
+  }, [theme]);
 
   useEffect(() => {
     sessionsRef.current = sessions;
@@ -1128,6 +1143,15 @@ export default function App() {
               title={showCompanionStage ? "Hide companion avatar" : "Show companion avatar"}
             >
               <Box size={17} />
+            </button>
+            <button
+              className="icon-button"
+              aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
+              title={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
+              aria-pressed={theme === "light"}
+              onClick={() => setTheme((current) => nextTheme(current))}
+            >
+              {theme === "light" ? <Moon size={17} /> : <Sun size={17} />}
             </button>
             <button className="icon-button" aria-label="Help and shortcuts" onClick={() => setShowHelp(true)}><CircleHelp size={17} /></button>
           </div>
