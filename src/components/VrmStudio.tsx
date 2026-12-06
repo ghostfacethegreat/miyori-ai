@@ -20,6 +20,28 @@ type VrmSettings = {
   lastJobId: string | null;
 };
 
+const DEFAULT_VRM_SETTINGS: VrmSettings = {
+  provider: "riggle",
+  hasApiKey: false,
+  apiTokens: null,
+  imageCostTokens: 25,
+  lastJobId: null,
+};
+
+/** The server may send only `hasKey`; the studio reads every field blindly. */
+function normalizeVrmSettings(
+  result: Partial<VrmSettings> & { hasKey?: boolean },
+): VrmSettings {
+  return {
+    ...DEFAULT_VRM_SETTINGS,
+    ...result,
+    hasApiKey: result.hasApiKey ?? result.hasKey ?? false,
+    apiTokens: result.apiTokens ?? null,
+    imageCostTokens: result.imageCostTokens ?? DEFAULT_VRM_SETTINGS.imageCostTokens,
+    lastJobId: result.lastJobId ?? null,
+  };
+}
+
 type VrmGenerationStatus = {
   jobId: string;
   status: string;
@@ -40,13 +62,7 @@ export default function VrmStudio({
   /** Stage background id, shared with the chat rail. */
   background?: string;
 }) {
-  const [settings, setSettings] = useState<VrmSettings>({
-    provider: "riggle",
-    hasApiKey: false,
-    apiTokens: null,
-    imageCostTokens: 25,
-    lastJobId: null,
-  });
+  const [settings, setSettings] = useState<VrmSettings>(DEFAULT_VRM_SETTINGS);
   const [apiKey, setApiKey] = useState("");
   const [imagePath, setImagePath] = useState("");
   const [loading, setLoading] = useState(true);
@@ -88,7 +104,7 @@ export default function VrmStudio({
   const refreshSettings = async () => {
     try {
       const result = await invoke<VrmSettings>("get_vrm_settings");
-      setSettings(result);
+      setSettings(normalizeVrmSettings(result));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -99,7 +115,7 @@ export default function VrmStudio({
     void refreshProfiles();
     void invoke<VrmSettings>("get_vrm_settings")
       .then((result) => {
-        if (active) setSettings(result);
+        if (active) setSettings(normalizeVrmSettings(result));
       })
       .catch((reason: unknown) => {
         if (active) setError(reason instanceof Error ? reason.message : String(reason));

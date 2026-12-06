@@ -17,6 +17,26 @@ type AgentSettings = {
   hasSecret: boolean;
 };
 
+const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
+  provider: "elevenlabs",
+  voiceId: "",
+  modelId: "eleven_v4_turbo",
+  hasApiKey: false,
+};
+
+/** The server may omit fields or send nulls; the form trims these strings. */
+function normalizeVoiceSettings(
+  result: Partial<VoiceSettings> & { hasKey?: boolean },
+): VoiceSettings {
+  return {
+    ...DEFAULT_VOICE_SETTINGS,
+    ...result,
+    voiceId: result.voiceId ?? "",
+    modelId: result.modelId ?? DEFAULT_VOICE_SETTINGS.modelId,
+    hasApiKey: result.hasApiKey ?? result.hasKey ?? false,
+  };
+}
+
 export default function AgentSettingsModal({
   onClose,
   onSaved,
@@ -39,12 +59,7 @@ export default function AgentSettingsModal({
   const [connectionNotice, setConnectionNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>({
-    provider: "elevenlabs",
-    voiceId: "",
-    modelId: "eleven_v4_turbo",
-    hasApiKey: false,
-  });
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
   const [voiceKey, setVoiceKey] = useState("");
   const [voiceSaving, setVoiceSaving] = useState(false);
   const [voiceTesting, setVoiceTesting] = useState(false);
@@ -65,7 +80,7 @@ export default function AgentSettingsModal({
       });
     void invoke<VoiceSettings>("get_voice_settings")
       .then((result) => {
-        if (active) setVoiceSettings(result);
+        if (active) setVoiceSettings(normalizeVoiceSettings(result));
       })
       .catch((reason: unknown) => {
         if (active) setVoiceError(reason instanceof Error ? reason.message : String(reason));
@@ -126,9 +141,13 @@ export default function AgentSettingsModal({
         voiceId: voiceSettings.voiceId.trim(),
         modelId: voiceSettings.modelId,
       });
-      setVoiceSettings(result);
+      setVoiceSettings(normalizeVoiceSettings(result));
       setVoiceKey("");
-      setVoiceNotice("Voice settings saved. The API key remains in the OS credential store.");
+      setVoiceNotice(
+        isBrowser
+          ? "Voice settings saved. The API key stays on the Miyori server."
+          : "Voice settings saved. The API key remains in the OS credential store.",
+      );
     } catch (reason) {
       setVoiceError(reason instanceof Error ? reason.message : String(reason));
     } finally {

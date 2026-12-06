@@ -1074,11 +1074,15 @@ async fn delete_memory(
 // ── Voice and VRM settings ─────────────────────────────────────────────────
 
 async fn voice_settings(State(state): State<WebState>) -> ApiResult<Json<Value>> {
+    // The browser UI expects plain strings (it trims them) and `hasApiKey`;
+    // `hasKey` is kept as an alias for API clients.
+    let has_key = secrets::has("miyori.elevenlabs.api-key");
     Ok(Json(json!({
         "provider": db::get_setting(&state.pool, "voice.provider").await?.unwrap_or_else(|| "system".to_string()),
-        "voiceId": db::get_setting(&state.pool, "voice.voice-id").await?,
-        "modelId": db::get_setting(&state.pool, "voice.model-id").await?,
-        "hasKey": secrets::has("miyori.elevenlabs.api-key"),
+        "voiceId": db::get_setting(&state.pool, "voice.voice-id").await?.unwrap_or_default(),
+        "modelId": db::get_setting(&state.pool, "voice.model-id").await?.unwrap_or_default(),
+        "hasKey": has_key,
+        "hasApiKey": has_key,
     })))
 }
 
@@ -1182,7 +1186,18 @@ async fn synthesize_voice(
 }
 
 async fn vrm_settings() -> Json<Value> {
-    Json(json!({ "hasKey": secrets::has("miyori.riggle.api-key") }))
+    // Matches the shape the browser UI was built against (the desktop shell
+    // enriches this with live token balances). Token counts are unknown to
+    // the server, so they stay null/0 rather than being faked.
+    let has_key = secrets::has("miyori.riggle.api-key");
+    Json(json!({
+        "provider": "riggle",
+        "hasKey": has_key,
+        "hasApiKey": has_key,
+        "apiTokens": Value::Null,
+        "imageCostTokens": 25,
+        "lastJobId": Value::Null,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -1201,9 +1216,7 @@ async fn save_vrm_settings(Json(input): Json<VrmInput>) -> ApiResult<Json<Value>
     {
         secrets::set("miyori.riggle.api-key", key)?;
     }
-    Ok(Json(
-        json!({ "hasKey": secrets::has("miyori.riggle.api-key") }),
-    ))
+    Ok(vrm_settings().await)
 }
 
 // ── Events ─────────────────────────────────────────────────────────────────
@@ -1408,6 +1421,30 @@ mod tests {
             .expect("request");
         let response = app.oneshot(request).await.expect("response");
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn voice_and_vrm_settings_match_the_frontend_contract() {
+        // The settings modal trims voiceId/modelId and the VRM studio reads
+        // apiTokens/hasApiKey directly; nulls or missing keys white-screen
+        // both panels. Pin the contract here.
+        let (app, _pool) = test_app().await;
+
+        let (status, body) = call(&app, "GET", "/api/voice/settings", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["voiceId"].is_string(), "voiceId: {body}");
+        assert!(body["modelId"].is_string(), "modelId: {body}");
+        assert!(body["hasKey"].is_boolean(), "hasKey: {body}");
+        assert!(body["hasApiKey"].is_boolean(), "hasApiKey: {body}");
+
+        let (status, body) = call(&app, "GET", "/api/vrm/settings", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["provider"], "riggle");
+        assert!(body["hasKey"].is_boolean(), "hasKey: {body}");
+        assert!(body["hasApiKey"].is_boolean(), "hasApiKey: {body}");
+        assert!(body["apiTokens"].is_null(), "apiTokens: {body}");
+        assert!(body["imageCostTokens"].is_number(), "cost: {body}");
+        assert!(body["lastJobId"].is_null(), "lastJobId: {body}");
     }
 
     #[tokio::test]
