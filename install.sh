@@ -88,7 +88,7 @@ CHECKSUM_URL="${URL}.sha256"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-say "Downloading $TAG for $ARCH_NAME-$PLATFORM…"
+say "Downloading $TAG for $ARCH_NAME-${PLATFORM}…"
 curl -fL --retry 3 -o "$TMP/miyori.tar.gz" "$URL" || fail "That release does not include this platform: $URL"
 curl -fL --retry 3 -o "$TMP/miyori.tar.gz.sha256" "$CHECKSUM_URL" || fail "The release checksum is unavailable."
 
