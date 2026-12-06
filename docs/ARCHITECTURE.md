@@ -49,7 +49,7 @@ flowchart TD
 
 - Binds to `127.0.0.1:8787` by default (`MIYORI_HOST`, `MIYORI_PORT`).
 - A non-loopback bind refuses to start without `MIYORI_SERVER_TOKEN`.
-- When a token is configured, every `/api` route except the token check requires `Authorization: Bearer <token>` or `X-Miyori-Token`.
+- When a token is configured, every `/api` route requires `Authorization: Bearer <token>` or `X-Miyori-Token`. The two transports that cannot send headers — the SSE event stream and avatar fetches — also accept `?token=`; ordinary JSON routes never do. Avatar files outside `/api` get the same guard when a token is set. The browser UI prompts for the token on its first 401 and keeps it in tab session storage only.
 - CORS is disabled unless `MIYORI_DEV` is set for a local Vite development server.
 - Static files come from `dist/`; uploaded avatars are served from the data directory's `avatars/` folder. No arbitrary filesystem path is served.
 - The event stream is server-sent events. Chat tokens, completion, cancellation, errors and session updates are broadcast to connected clients.
@@ -67,6 +67,26 @@ A session's workspace selects the backend:
 The engine never invents a model response. If a backend is unreachable, the turn fails with a readable error and the session records it.
 
 Prompt composition includes, in order: the base Miyori instructions, the active companion's identity, the selected agent's instructions, enabled skill contracts, and scoped memory. Memory is capped so it cannot crowd out the conversation.
+
+## Advanced companion capabilities
+
+Miyori's long-term shape is an interactive companion — talk, listen, express,
+remember, act — in the spirit of VTuber companions such as JustRayen's Riko
+experiments, built on Miyori's own architecture. Status is stated plainly;
+nothing here is marked done until the end-to-end path works and is verified.
+
+| Capability | Status |
+|---|---|
+| Streaming chat with persistence | Implemented (browser + CLI, Ollama and OpenAI-compatible providers) |
+| Animated VRM avatar (idle, blink, gaze, procedural mouth while speaking) | Implemented (`@pixiv/three-vrm`) |
+| Expressions follow the conversation | Implemented — the reply's wording selects the expression; manual presets also available |
+| Hands-free voice conversation | Implemented via browser speech recognition (push-to-talk and hands-free auto-send/resume) plus browser TTS; neural ElevenLabs speech is an optional server-side proxy with the user's own key. Microphone input needs a real browser + mic to verify |
+| Image attachments / camera snapshots | Implemented — file attach and camera capture feed vision-capable models; text-only models simply ignore them |
+| Customizable environments | Implemented — stage background presets (look + lighting); avatar scale/position controls are future work |
+| Multiple companions | Profiles, switching and per-companion memory implemented. Several companions conversing in one session (turn orchestrator with loop limits) is designed but not implemented — see ROADMAP |
+| Tool calling with permissions | Designed, not implemented. Skills remain prompt contracts (no code execution). The permission plumbing (server-held approvals, never auto-approved) lands with the first real tools — see ROADMAP |
+| Camera perception beyond snapshots | Snapshots only. Continuous scene description is future work and stays opt-in |
+| WebXR / VR and game integrations | Future work via browser WebXR and approved, permissioned integrations. No desktop overlay is promised under the browser+CLI boundary |
 
 ## Data and secrets
 

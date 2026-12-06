@@ -2,8 +2,8 @@
 
 ## Where to ask
 
-- **Usage questions and ideas:** open a GitHub Discussions thread or a feature
-  request in the repository.
+- **Usage questions and ideas:** open an issue with the feature request
+  template (GitHub Discussions is not enabled for this repository).
 - **Bugs:** open an issue with the bug report template. Include your operating
   system, Miyori version (`miyori version`), and the output of `miyori doctor`.
 - **Security problems:** do not open a public issue. Follow [SECURITY.md](SECURITY.md).

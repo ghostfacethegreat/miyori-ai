@@ -7,7 +7,9 @@ in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 - Browser application and CLI as the only product interfaces.
 - Local Ollama chat, provider chat, companions, agents, skills and memory.
-- VRM import and rendering.
+- VRM import and rendering, with expressions that follow the conversation.
+- Hands-free voice conversation (browser speech recognition + TTS) and
+  image/camera attachments for vision-capable models.
 - Server-token protection for self-hosted deployments.
 
 ## Next
@@ -24,7 +26,11 @@ in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Later
 
-- Mobile-friendly companion experience and voice input.
+- Multi-companion conversations with a turn orchestrator, and the first
+  permissioned tools (memory read/write) on the shared engine.
+- WebXR viewing and approved game/app integrations; continuous opt-in camera
+  perception.
+- Mobile-friendly companion experience refinements.
 - A public skill registry with a reviewed sandbox, if a safe execution boundary
   can be demonstrated.
 - Multi-user self-hosting with per-user data isolation.

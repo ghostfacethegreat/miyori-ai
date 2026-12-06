@@ -10,6 +10,10 @@ both entry points.
 - Loopback binds need no token.
 - A non-loopback bind requires `MIYORI_SERVER_TOKEN`, and every request must send
   `Authorization: Bearer <token>` or `X-Miyori-Token: <token>`.
+- The two transports that cannot send headers — `GET /api/events` (SSE) and
+  avatar files under `/avatars/` — also accept `?token=<token>`. JSON API
+  routes never accept a query token. The browser app prompts for the token
+  on its first 401 and stores it in tab session storage only.
 - CORS is off unless `MIYORI_DEV` is set.
 
 Errors are JSON: `{ "error": "human readable message" }` with a 4xx/5xx status.
@@ -41,7 +45,7 @@ Secrets are never returned by any endpoint.
 | POST | `/api/sessions` | Create `{ workspace?, title? }` |
 | DELETE | `/api/sessions/{id}` | Delete a conversation and its transcript |
 | GET | `/api/sessions/{id}/messages` | Read a transcript |
-| POST | `/api/sessions/{id}/chat` | Send `{ prompt, agentId?, model? }` |
+| POST | `/api/sessions/{id}/chat` | Send `{ prompt, agentId?, model?, images? }` — `images` is up to 4 base64 data URLs (JPEG/PNG/WebP/GIF, ~5 MB each) for vision-capable models; text-only models ignore them |
 | POST | `/api/sessions/{id}/cancel` | Cancel the running turn |
 
 A workspace selects the backend: `local://companion` for Ollama,
@@ -105,7 +109,8 @@ code as a skill.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET/POST | `/api/voice/settings` | Voice preferences and `hasKey` |
-| GET/POST | `/api/vrm/settings` | VRM provider key presence/save |
+| GET/POST | `/api/voice/settings` | Voice preferences and `hasKey`/`hasApiKey` |
+| POST | `/api/voice/speak` | Neural speech proxy: `{ text }` → `audio/mpeg` using the stored ElevenLabs key, voice and model (503 if no key is configured; the browser's built-in voice needs no key) |
+| GET/POST | `/api/vrm/settings` | VRM provider key presence/save (`provider`, `hasKey`, `hasApiKey`, `apiTokens`, `imageCostTokens`, `lastJobId`) |
 
 Keys go to Miyori's private secret store, never to SQLite.

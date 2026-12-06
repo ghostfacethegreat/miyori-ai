@@ -4,6 +4,34 @@ All notable changes to Miyori are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Hands-free voice conversation in the browser: speech recognition
+  (push-to-talk and auto-send/resume), barge-in interruption, and
+  expressions that follow each reply's wording.
+- Image attachments and camera snapshots for vision-capable models.
+- `--agent` for terminal chat; terminal turns now run on the shared chat
+  engine, so agents, skills and memory apply identically in both interfaces.
+- Browser-usable server-token authentication (401 prompt, guarded avatars,
+  query-token only on headerless transports).
+
+### Fixed
+
+- VRM uploads over axum's 2 MB default body limit now reach the handler
+  (real avatars are larger; regression-tested, verified with a 6.1 MB VRM).
+- Settings/VRM panels no longer white-screen on fresh databases
+  (server response shapes aligned with the UI contract).
+- Secret-like settings are rejected on CLI writes and redacted on reads in
+  both interfaces; deleting one OpenRouter connection no longer removes the
+  shared key; avatar assignment only accepts files inside the avatar folder.
+- Legacy Goose workspaces error instead of silently using Ollama; dead or
+  fake browser controls removed or wired to real behavior.
+- Installer verifies archive contents before replacing an existing install,
+  supports Linux x86_64 and `MIYORI_VERSION` pinning; releases are gated on
+  tests and tag/version agreement.
+
 ## [0.2.0] — 2026-12-05
 
 ### Added

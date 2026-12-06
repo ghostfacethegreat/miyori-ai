@@ -9,6 +9,11 @@
 #   ~/.local/share/miyori/dist     -> browser application
 #
 # Re-run this script to update. Delete both folders to uninstall.
+# Pin a version with MIYORI_VERSION=0.2.0 (leading v optional).
+#
+# The checksum is published next to the archive by the same release, so it
+# proves integrity against corruption/mirroring mistakes, not authenticity
+# against a compromised release account.
 #
 # The script never installs a release that does not exist. If no release is
 # published yet it prints build-from-source instructions instead.
@@ -29,11 +34,14 @@ need() {
 need curl
 need tar
 need uname
+need sed
+need head
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 case "$OS" in
   Darwin) PLATFORM="apple-darwin" ;;
+  Linux) PLATFORM="unknown-linux-gnu" ;;
   *) PLATFORM="" ;;
 esac
 case "$ARCH" in
@@ -51,11 +59,19 @@ if [ -z "$PLATFORM" ] || [ -z "$ARCH_NAME" ]; then
   exit 1
 fi
 
-say "Checking the latest Miyori release…"
-API="https://api.github.com/repos/$REPO/releases/latest"
-RELEASE_JSON="$(curl -fsSL -H 'User-Agent: miyori-installer' "$API" 2>/dev/null || true)"
-
-TAG="$(printf '%s' "$RELEASE_JSON" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
+if [ -n "${MIYORI_VERSION:-}" ]; then
+  TAG="$MIYORI_VERSION"
+  case "$TAG" in
+    v*) ;;
+    *) TAG="v$TAG" ;;
+  esac
+  say "Installing Miyori $TAG (pinned with MIYORI_VERSION)…"
+else
+  say "Checking the latest Miyori release…"
+  API="https://api.github.com/repos/$REPO/releases/latest"
+  RELEASE_JSON="$(curl -fsSL -H 'User-Agent: miyori-installer' "$API" 2>/dev/null || true)"
+  TAG="$(printf '%s' "$RELEASE_JSON" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
+fi
 if [ -z "$TAG" ]; then
   say "No Miyori release has been published yet, so there is nothing safe to download."
   say "Build from source instead:"
@@ -90,6 +106,9 @@ fi
 tar -xzf "$TMP/miyori.tar.gz" -C "$TMP"
 SRC="$TMP/$NAME"
 [ -d "$SRC" ] || fail "The release archive had an unexpected layout."
+# Verify the archive is complete before touching any existing install.
+[ -f "$SRC/bin/miyori" ] || fail "The release archive is missing the miyori binary. Nothing was installed."
+[ -f "$SRC/dist/index.html" ] || fail "The release archive is missing the browser app. Nothing was installed."
 
 mkdir -p "$INSTALL_BIN" "$SHARE_DIR"
 rm -rf "$SHARE_DIR/bin" "$SHARE_DIR/dist"

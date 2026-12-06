@@ -1,0 +1,19 @@
+# Third-party notices
+
+Third-party components, models, voices, and assets retain their own licenses.
+The MIT license in `LICENSE` does not grant rights to third-party trademarks,
+characters, artwork, voices, or model files.
+
+Notable dependencies and their licenses (see each project's own terms):
+
+- three.js and `@pixiv/three-vrm` — MIT-style open source (three.js) /
+  Pixiv three-vrm terms; VRM model files you import remain yours or their
+  creators' to license.
+- React, Vite, Vitest, TypeScript, lucide-react — MIT (lucide is ISC).
+- Rust crates (axum, tokio, sqlx, reqwest, serde) — MIT/Apache-2.0 dual
+  licensed upstream. `cargo audit` runs in CI.
+- Fonts, mascot artwork, and bundled brand assets are Miyori project assets;
+  see `ASSETS.md` for provenance notes.
+
+If you distribute Miyori with additional assets or models, list their
+licenses here.

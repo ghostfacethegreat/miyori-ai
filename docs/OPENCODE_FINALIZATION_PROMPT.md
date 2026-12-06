@@ -1,5 +1,11 @@
 # Miyori AI — Final Product Completion Brief for OpenCode
 
+> **Status: superseded (2026-12-06).** This brief targeted the older
+> three-interface direction and `feat/cloud-first-agent-runtime`. The current
+> product direction is browser + CLI only (`feat/browser-cli-platform`,
+> PR #13); see `docs/ARCHITECTURE.md` and `ROADMAP.md`. Kept for its
+> provider-pricing caution and VRM/Twitch safety notes.
+
 You are the principal engineer responsible for finishing the existing Miyori AI repository. Work in the current project. Do not scaffold a replacement, start another brand, or stop after writing a plan.
 
 Repository: https://github.com/ghostfacethegreat/miyori-ai

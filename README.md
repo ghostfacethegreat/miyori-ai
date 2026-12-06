@@ -50,9 +50,10 @@ The old Tauri desktop shell is retained only behind an optional Cargo feature wh
 | Inspectable memory scoped to global, companion or agent | Working |
 | Built-in skills with an explicit prompt-only security model | Working |
 | Provider catalog discovery and connection management | Working |
-| VRM avatar import, assignment and Three.js rendering | Working in the browser for `.vrm`/`.glb` files |
-| Voice replies | Browser speech synthesis; optional provider settings stored server-side |
-| Server authentication beyond loopback | Bearer token required by design |
+| VRM avatar import, assignment and Three.js rendering | Working in the browser for `.vrm` files (`.glb` uploads are stored but not rendered yet) |
+| Voice conversation | Browser speech recognition (push-to-talk and hands-free) plus built-in speech synthesis; optional ElevenLabs neural speech with your own key |
+| Image attachments and camera snapshots | Working for vision-capable models; text-only models ignore images |
+| Server authentication beyond loopback | Bearer token required; the browser app prompts for it on first 401 |
 | Hosted Miyori cloud service and cross-device accounts | Not built; self-host or run locally |
 | Remote Goose/ACP agent runtime in the browser | Not migrated yet; the legacy desktop shell still holds it |
 
@@ -85,6 +86,11 @@ cargo install --path src-tauri --bin miyori
 miyori start
 ```
 
+`cargo install` places only the binary on your PATH, so run it from the
+repository root (where the built `dist/` folder lives) or set
+`MIYORI_WEB_DIST` to that folder. The release installer below bundles the
+browser app next to the binary, so no such step is needed there.
+
 ### One-command installer
 
 The repository ships [`install.sh`](install.sh). It installs a published GitHub release when one exists, verifies its checksum, and otherwise tells you to build from source rather than downloading something that does not exist.
@@ -94,6 +100,9 @@ curl -fsSL https://raw.githubusercontent.com/ghostfacethegreat/miyori-ai/main/in
 ```
 
 Prebuilt releases are published by the release workflow in [`.github/workflows/release.yml`](.github/workflows/release.yml).
+Prebuilt tarballs cover macOS Apple Silicon and Linux x86_64; other
+platforms build from source. Pin a version with
+`MIYORI_VERSION=0.2.0 curl -fsSL … | sh` if you need a specific release.
 
 ### Uninstall
 
