@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             target_name: aarch64-apple-darwin
           - os: ubuntu-22.04
             target_name: x86_64-unknown-linux-gnu
