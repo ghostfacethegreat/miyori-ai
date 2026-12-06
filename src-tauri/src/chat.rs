@@ -210,16 +210,36 @@ pub fn validate_image_data_urls(images: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Per-turn choices an interface may make; everything else (companion,
+/// memory, skills) is resolved from stored state inside the turn.
+#[derive(Debug, Clone, Copy)]
+pub struct TurnOptions<'a> {
+    pub agent_id: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub images: &'a [String],
+}
+
+impl TurnOptions<'_> {
+    pub fn plain() -> Self {
+        Self {
+            agent_id: None,
+            model: None,
+            images: &[],
+        }
+    }
+}
+
 pub async fn run_turn(
     pool: &sqlx::SqlitePool,
     session_id: &str,
     prompt: &str,
-    agent_id: Option<&str>,
-    requested_model: Option<&str>,
-    images: &[String],
+    options: TurnOptions<'_>,
     cancel_rx: &mut UnboundedReceiver<()>,
     mut on_token: impl FnMut(&str),
 ) -> Result<TurnOutcome, String> {
+    let agent_id = options.agent_id;
+    let requested_model = options.model;
+    let images = options.images;
     let prompt = prompt.trim();
     if prompt.is_empty() {
         return Err("Write a message first.".to_string());
@@ -493,7 +513,7 @@ mod tests {
     #[test]
     fn image_validation_accepts_data_urls_and_rejects_junk() {
         let good = "data:image/jpeg;base64,/9j/4AAQ".to_string();
-        assert!(validate_image_data_urls(&[good.clone()]).is_ok());
+        assert!(validate_image_data_urls(std::slice::from_ref(&good)).is_ok());
         assert!(validate_image_data_urls(&[]).is_ok());
         assert!(validate_image_data_urls(&["https://example.com/x.jpg".to_string()]).is_err());
         assert!(validate_image_data_urls(&["data:text/html;base64,PGI+".to_string()]).is_err());

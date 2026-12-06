@@ -4,7 +4,47 @@
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
 
-use crate::db;
+use crate::{config, db};
+
+/// Resolves a client-supplied avatar path to a file inside Miyori's avatar
+/// folder. Arbitrary server paths (traversal, absolute locations outside
+/// the folder) are rejected; the stored value is always the resolved path
+/// inside that folder.
+fn validated_avatar_path(avatar_path: Option<&str>) -> Result<Option<String>, String> {
+    use std::io::Read;
+
+    let Some(raw) = avatar_path.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let path = std::path::Path::new(raw);
+    let Some(file_name) = path.file_name().and_then(|value| value.to_str()) else {
+        return Err("An avatar path must name a .vrm or .glb file.".to_string());
+    };
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "vrm" | "glb") {
+        return Err("Avatars must be .vrm or .glb files.".to_string());
+    }
+    let candidate = config::data_dir().join("avatars").join(file_name);
+    if !candidate.is_file() {
+        return Err(format!(
+            "No avatar file named {file_name} in Miyori's avatar folder. Import it first."
+        ));
+    }
+    let mut header = [0u8; 8];
+    let read = std::fs::File::open(&candidate)
+        .map_err(|error| format!("Could not read the avatar file: {error}"))?
+        .read(&mut header)
+        .map_err(|error| format!("Could not read the avatar file: {error}"))?;
+    let version = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+    if read < 8 || &header[0..4] != b"glTF" || version != 2 {
+        return Err("That file is not a binary glTF/VRM avatar (version 2).".to_string());
+    }
+    Ok(Some(candidate.to_string_lossy().into_owned()))
+}
 
 pub const ACTIVE_COMPANION_PROFILE_KEY: &str = "companion.active-profile";
 const NAME_LIMIT: usize = 80;
@@ -120,6 +160,7 @@ pub async fn set_active(pool: &SqlitePool, id: Option<&str>) -> Result<Option<Co
 
 pub async fn create(pool: &SqlitePool, input: &CompanionInput) -> Result<Companion, String> {
     validate(input)?;
+    let avatar_path = validated_avatar_path(input.avatar_path.as_deref())?;
     let id = db::new_id("companion");
     let now = db::now_ms();
     sqlx::query(
@@ -133,7 +174,7 @@ pub async fn create(pool: &SqlitePool, input: &CompanionInput) -> Result<Compani
     .bind(input.description.trim())
     .bind(input.personality.trim())
     .bind(input.tags.trim())
-    .bind(input.avatar_path.as_deref().map(str::trim).filter(|value| !value.is_empty()))
+    .bind(avatar_path.as_deref())
     .bind(input.voice_id.as_deref().map(str::trim).filter(|value| !value.is_empty()))
     .bind(now)
     .bind(now)
@@ -155,6 +196,7 @@ pub async fn update(
     input: &CompanionInput,
 ) -> Result<Companion, String> {
     validate(input)?;
+    let avatar_path = validated_avatar_path(input.avatar_path.as_deref())?;
     if get(pool, id).await?.is_none() {
         return Err("No companion matches that id.".to_string());
     }
@@ -167,13 +209,7 @@ pub async fn update(
     .bind(input.description.trim())
     .bind(input.personality.trim())
     .bind(input.tags.trim())
-    .bind(
-        input
-            .avatar_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty()),
-    )
+    .bind(avatar_path.as_deref())
     .bind(
         input
             .voice_id
@@ -199,8 +235,9 @@ pub async fn assign_avatar(
     if get(pool, id).await?.is_none() {
         return Err("No companion matches that id.".to_string());
     }
+    let avatar_path = validated_avatar_path(avatar_path)?;
     sqlx::query("UPDATE companion_profiles SET avatar_path = ?, updated_at = ? WHERE id = ?")
-        .bind(avatar_path.map(str::trim).filter(|value| !value.is_empty()))
+        .bind(avatar_path.as_deref())
         .bind(db::now_ms())
         .bind(id)
         .execute(pool)
@@ -292,6 +329,35 @@ mod tests {
         set_active(&pool, None).await.expect("clear");
         assert!(active(&pool).await.expect("active").is_none());
         assert!(delete(&pool, &created.id).await.expect("delete"));
+    }
+
+    #[test]
+    fn avatar_paths_must_resolve_inside_the_avatar_folder() {
+        let dir = tempfile::tempdir().expect("temp data dir");
+        // SAFETY: tests in this crate tolerate a temporary MIYORI_DATA_DIR;
+        // the value is restored below before any other assertion runs.
+        unsafe { std::env::set_var("MIYORI_DATA_DIR", dir.path()) };
+        let avatars = dir.path().join("avatars");
+        std::fs::create_dir_all(&avatars).expect("avatars dir");
+        let mut gltf = b"glTF".to_vec();
+        gltf.extend_from_slice(&2u32.to_le_bytes());
+        gltf.extend_from_slice(&[0u8; 16]);
+        std::fs::write(avatars.join("hana.vrm"), &gltf).expect("avatar file");
+        std::fs::write(avatars.join("notes.txt"), &gltf).expect("text file");
+
+        let resolved = validated_avatar_path(Some("/anywhere/hana.vrm"))
+            .expect("basename resolves into the folder");
+        assert_eq!(
+            resolved.as_deref(),
+            Some(avatars.join("hana.vrm").to_string_lossy().as_ref())
+        );
+        assert_eq!(validated_avatar_path(Some("")).expect("empty"), None);
+        assert_eq!(validated_avatar_path(None).expect("none"), None);
+        assert!(validated_avatar_path(Some("../../etc/passwd")).is_err());
+        assert!(validated_avatar_path(Some("missing.vrm")).is_err());
+        assert!(validated_avatar_path(Some("notes.txt")).is_err());
+        // SAFETY: see the set_var above.
+        unsafe { std::env::remove_var("MIYORI_DATA_DIR") };
     }
 
     #[tokio::test]

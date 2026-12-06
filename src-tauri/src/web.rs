@@ -451,13 +451,32 @@ async fn export_data(State(state): State<WebState>) -> ApiResult<Json<Value>> {
 
 async fn list_settings(State(state): State<WebState>) -> ApiResult<Json<Value>> {
     let settings = db::list_settings(&state.pool).await?;
-    Ok(Json(json!({ "settings": settings })))
+    // Never hand back values stored under secret-like keys (legacy rows or
+    // direct database edits); credentials live in the secrets file.
+    let redacted: Vec<Value> = settings
+        .iter()
+        .map(|row| {
+            json!({
+                "key": row.key,
+                "value": if config::is_secret_like_setting_key(&row.key) {
+                    Value::Null
+                } else {
+                    Value::String(row.value.clone())
+                },
+                "updated_at": row.updated_at,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "settings": redacted })))
 }
 
 async fn get_setting(
     State(state): State<WebState>,
     Path(key): Path<String>,
 ) -> ApiResult<Json<Value>> {
+    if config::is_secret_like_setting_key(&key) {
+        return Ok(Json(json!({ "key": key, "value": Value::Null })));
+    }
     let value = db::get_setting(&state.pool, &key).await?;
     Ok(Json(json!({ "key": key, "value": value })))
 }
@@ -468,13 +487,7 @@ struct SettingInput {
 }
 
 fn reject_secret_setting_key(key: &str) -> Result<(), ApiError> {
-    let lowered = key.to_ascii_lowercase();
-    if [
-        "secret", "api-key", "api_key", "apikey", "token", "password",
-    ]
-    .iter()
-    .any(|needle| lowered.contains(needle))
-    {
+    if config::is_secret_like_setting_key(key) {
         return Err(ApiError::bad(
             "Secrets cannot be stored in settings. Use the provider or voice credential endpoints.",
         ));
@@ -703,9 +716,11 @@ async fn send_message(
             &state.pool,
             &id,
             &input.prompt,
-            input.agent_id.as_deref(),
-            input.model.as_deref(),
-            &input.images,
+            chat::TurnOptions {
+                agent_id: input.agent_id.as_deref(),
+                model: input.model.as_deref(),
+                images: &input.images,
+            },
             &mut cancel_rx,
             on_token,
         )
@@ -1003,8 +1018,17 @@ async fn remove_connection(
     let connection = providers::get_connection(&state.pool, &id).await?;
     let removed = providers::delete_connection(&state.pool, &id).await?;
     if let Some(connection) = connection {
-        let account = providers::secret_account(connection.kind, &connection.id);
-        let _ = secrets::delete(&account);
+        // OpenRouter connections share one API key; only delete it when the
+        // last OpenRouter connection goes away.
+        let shared_key_still_used = matches!(connection.kind, providers::ProviderKind::Openrouter)
+            && providers::list_connections(&state.pool)
+                .await?
+                .iter()
+                .any(|remaining| matches!(remaining.kind, providers::ProviderKind::Openrouter));
+        if !shared_key_still_used {
+            let account = providers::secret_account(connection.kind, &connection.id);
+            let _ = secrets::delete(&account);
+        }
     }
     Ok(Json(json!({ "deleted": removed })))
 }
@@ -1578,6 +1602,71 @@ mod tests {
             .expect("request");
         let response = app.oneshot(request).await.expect("response");
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn deleting_one_openrouter_connection_keeps_the_shared_key() {
+        // Isolate the secrets file in a temp data dir so the real one is
+        // never touched by this test.
+        let dir = tempfile::tempdir().expect("temp data dir");
+        // SAFETY: the suite tolerates a temporary MIYORI_DATA_DIR (paths are
+        // never asserted exactly); restored at the end of the test.
+        unsafe { std::env::set_var("MIYORI_DATA_DIR", dir.path()) };
+        let (app, _pool) = test_app().await;
+
+        let save = |label: &'static str| {
+            let app = app.clone();
+            async move {
+                call(
+                    &app,
+                    "POST",
+                    "/api/providers/connections",
+                    Some(json!({
+                        "kind": "openrouter",
+                        "label": label,
+                        "baseUrl": "https://openrouter.ai/api/v1",
+                        "modelId": "openai/gpt-4o-mini",
+                        "apiKey": "shared-test-key",
+                    })),
+                )
+                .await
+            }
+        };
+        let (status, first) = save("First").await;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        let (status, second) = save("Second").await;
+        assert_eq!(status, StatusCode::OK, "{second}");
+        let first_id = first["id"].as_str().expect("first id").to_string();
+        let second_id = second["id"].as_str().expect("second id").to_string();
+        assert!(secrets::has(providers::OPENROUTER_KEY_ACCOUNT));
+
+        let (status, _) = call(
+            &app,
+            "DELETE",
+            &format!("/api/providers/connections/{first_id}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            secrets::has(providers::OPENROUTER_KEY_ACCOUNT),
+            "shared key must survive while another OpenRouter connection exists"
+        );
+
+        let (status, _) = call(
+            &app,
+            "DELETE",
+            &format!("/api/providers/connections/{second_id}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            !secrets::has(providers::OPENROUTER_KEY_ACCOUNT),
+            "key should be removed with the last OpenRouter connection"
+        );
+        // SAFETY: see the set_var above.
+        unsafe { std::env::remove_var("MIYORI_DATA_DIR") };
     }
 
     #[test]

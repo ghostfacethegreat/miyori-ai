@@ -130,9 +130,50 @@ pub fn is_loopback_host(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
 }
 
+/// Whether a settings key looks like it carries a secret. Plain settings
+/// live in SQLite and are readable through the API and `miyori config`;
+/// credentials belong in the private secrets file (`miyori auth`). The web
+/// and CLI write paths both reject these keys, and read paths redact any
+/// legacy values already stored under them.
+pub fn is_secret_like_setting_key(key: &str) -> bool {
+    let lowered = key.to_ascii_lowercase();
+    [
+        "secret",
+        "api-key",
+        "api_key",
+        "apikey",
+        "token",
+        "password",
+        "credential",
+    ]
+    .iter()
+    .any(|needle| lowered.contains(needle))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secret_like_setting_keys_are_detected() {
+        for key in [
+            "openrouter.api-key",
+            "voice.api_key",
+            "mySecret",
+            "auth.token",
+            "db-password",
+            "OpenRouterCredential",
+        ] {
+            assert!(is_secret_like_setting_key(key), "{key}");
+        }
+        for key in [
+            "voice.provider",
+            "stage.background",
+            "companion.active-profile",
+        ] {
+            assert!(!is_secret_like_setting_key(key), "{key}");
+        }
+    }
 
     #[test]
     fn browser_build_is_found_through_an_installer_symlink() {

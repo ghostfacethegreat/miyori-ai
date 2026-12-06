@@ -1229,9 +1229,23 @@ async fn config_command(pool: &SqlitePool, options: &Options) -> Result<(), Stri
         None | Some("show") => {
             let settings = db::list_settings(pool).await?;
             if options.json {
+                let redacted: Vec<serde_json::Value> = settings
+                    .iter()
+                    .map(|row| {
+                        serde_json::json!({
+                            "key": row.key,
+                            "value": if config::is_secret_like_setting_key(&row.key) {
+                                serde_json::Value::Null
+                            } else {
+                                serde_json::Value::String(row.value.clone())
+                            },
+                            "updated_at": row.updated_at,
+                        })
+                    })
+                    .collect();
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&settings).unwrap_or_default()
+                    serde_json::to_string_pretty(&redacted).unwrap_or_default()
                 );
                 return Ok(());
             }
@@ -1241,7 +1255,14 @@ async fn config_command(pool: &SqlitePool, options: &Options) -> Result<(), Stri
             println!("  server     {}", config::server_url());
             println!("  ollama     {}", ollama::base_url());
             for setting in settings {
-                println!("  {:<24} {}", setting.key, setting.value);
+                if config::is_secret_like_setting_key(&setting.key) {
+                    println!(
+                        "  {:<24} [redacted — use miyori auth for credentials]",
+                        setting.key
+                    );
+                } else {
+                    println!("  {:<24} {}", setting.key, setting.value);
+                }
             }
             Ok(())
         }
@@ -1250,6 +1271,12 @@ async fn config_command(pool: &SqlitePool, options: &Options) -> Result<(), Stri
                 .args
                 .get(1)
                 .ok_or_else(|| "Give a setting key.".to_string())?;
+            if config::is_secret_like_setting_key(key) {
+                return Err(
+                    "Refusing to print a secret-like setting. Manage credentials with `miyori auth`."
+                        .to_string(),
+                );
+            }
             match db::get_setting(pool, key).await? {
                 Some(value) => println!("{value}"),
                 None => return Err(format!("No setting named `{key}`.")),
@@ -1261,6 +1288,12 @@ async fn config_command(pool: &SqlitePool, options: &Options) -> Result<(), Stri
                 .args
                 .get(1)
                 .ok_or_else(|| "Give a setting key.".to_string())?;
+            if config::is_secret_like_setting_key(key) {
+                return Err(
+                    "Refusing to store a secret in plain settings. Use `miyori auth set <provider>` instead."
+                        .to_string(),
+                );
+            }
             let value = options.args[2..].join(" ");
             db::set_setting(pool, key, &value).await?;
             println!("{}Saved {}.{}", paint("38;5;150", ""), key, reset());
