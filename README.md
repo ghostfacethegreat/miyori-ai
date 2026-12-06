@@ -191,7 +191,8 @@ flowchart LR
 - `src/` — the React application.
 - `src-tauri/src/desktop.rs` and `acp.rs` — legacy desktop shell, compiled only with `--features desktop`.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full boundaries.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full boundaries and
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for self-hosting, backups and release steps.
 
 ## Development
 

@@ -65,6 +65,20 @@ pub fn ensure_data_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Finds the browser build next to a real executable. The executable is
+/// canonicalized first because the installer exposes it through a symlink in
+/// `~/.local/bin`, and `bin/../dist` would otherwise point at the wrong folder.
+fn dist_near_exe(exe: &std::path::Path) -> Option<PathBuf> {
+    let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let parent = exe.parent()?;
+    for candidate in [parent.join("dist"), parent.join("..").join("dist")] {
+        if candidate.join("index.html").is_file() {
+            return Some(std::fs::canonicalize(&candidate).unwrap_or(candidate));
+        }
+    }
+    None
+}
+
 /// Where the built browser application lives. A packaged install ships `dist`
 /// next to the binary; a source checkout uses the repository's `dist` folder.
 pub fn web_dist_dir() -> PathBuf {
@@ -72,16 +86,9 @@ pub fn web_dist_dir() -> PathBuf {
         return PathBuf::from(dir);
     }
     if let Ok(exe) = std::env::current_exe()
-        && let Some(parent) = exe.parent()
+        && let Some(candidate) = dist_near_exe(&exe)
     {
-        let candidate = parent.join("dist");
-        if candidate.join("index.html").is_file() {
-            return candidate;
-        }
-        let candidate = parent.join("..").join("dist");
-        if candidate.join("index.html").is_file() {
-            return candidate;
-        }
+        return candidate;
     }
     PathBuf::from("dist")
 }
@@ -121,4 +128,36 @@ pub fn server_token() -> Option<String> {
 
 pub fn is_loopback_host(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_build_is_found_through_an_installer_symlink() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let share = dir.path().join("share").join("miyori");
+        let bin = share.join("bin");
+        let dist = share.join("dist");
+        std::fs::create_dir_all(&bin).expect("bin");
+        std::fs::create_dir_all(&dist).expect("dist");
+        std::fs::write(dist.join("index.html"), "<!doctype html>").expect("index");
+        let exe = bin.join("miyori");
+        std::fs::write(&exe, "binary").expect("exe");
+
+        let link = dir.path().join("bin");
+        std::fs::create_dir_all(&link).expect("prefix bin");
+        let link = link.join("miyori");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&exe, &link).expect("symlink");
+
+        let expected = std::fs::canonicalize(&dist).expect("canonical dist");
+        #[cfg(unix)]
+        assert_eq!(
+            dist_near_exe(&link).expect("dist through symlink"),
+            expected
+        );
+        assert_eq!(dist_near_exe(&exe).expect("dist near exe"), expected);
+    }
 }
