@@ -1,4 +1,6 @@
 import type {
+  DirectionalLight,
+  HemisphereLight,
   Object3D,
   PerspectiveCamera,
   Scene,
@@ -18,6 +20,10 @@ import {
   VRM_MOUTH_CANDIDATES,
   type VrmExpressionPreset,
 } from "./vrm";
+import {
+  resolveStageBackground,
+  type StageLightTheme,
+} from "./stageBackgrounds";
 
 export type VrmViewportStatus =
   | { state: "loading" }
@@ -30,6 +36,8 @@ export type VrmSceneOptions = {
   reducedMotion?: boolean;
   /** Hard cap for devicePixelRatio. Defaults to 2. */
   maxPixelRatio?: number;
+  /** Lighting preset that matches the selected CSS background. */
+  theme?: StageLightTheme;
 };
 
 type RestRotation = { x: number; y: number; z: number };
@@ -83,6 +91,9 @@ export class VrmSceneController {
   private readonly restPose = new Map<Object3D, RestRotation>();
   private readonly expressionWeights = new Map<string, number>();
   private readonly availableExpressions = new Set<string>();
+  private readonly hemisphere: HemisphereLight;
+  private readonly keyLight: DirectionalLight;
+  private readonly rimLight: DirectionalLight;
 
   private vrm: VRM | null = null;
   private frameHandle: number | null = null;
@@ -139,6 +150,11 @@ export class VrmSceneController {
     const rimLight = new THREE.DirectionalLight(0xb99bff, 0.85);
     rimLight.position.set(-1.8, 2.1, -1.2);
     this.scene.add(rimLight);
+
+    this.hemisphere = hemisphere;
+    this.keyLight = keyLight;
+    this.rimLight = rimLight;
+    this.applyTheme(options.theme ?? resolveStageBackground().theme);
 
     this.lookAtTarget = new THREE.Object3D();
     this.lookAtTarget.position.set(0, 1.45, 1.3);
@@ -245,6 +261,23 @@ export class VrmSceneController {
 
   setExpression(preset: VrmExpressionPreset) {
     this.expressionPreset = preset;
+  }
+
+  /** Re-lights the scene to match the selected stage background. */
+  setTheme(theme: StageLightTheme) {
+    if (this.disposed) return;
+    this.applyTheme(theme);
+    if (!this.active) this.renderFrame();
+  }
+
+  private applyTheme(theme: StageLightTheme) {
+    this.hemisphere.color.setHex(theme.skyColor);
+    this.hemisphere.groundColor.setHex(theme.groundColor);
+    this.hemisphere.intensity = theme.hemisphereIntensity;
+    this.keyLight.color.setHex(theme.keyColor);
+    this.keyLight.intensity = theme.keyIntensity;
+    this.rimLight.color.setHex(theme.rimColor);
+    this.rimLight.intensity = theme.rimIntensity;
   }
 
   /** nx and ny are normalized pointer coordinates in -1..1, with the top at -1. */

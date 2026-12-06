@@ -7,6 +7,11 @@ import AgentSettingsModal from "./components/AgentSettingsModal";
 import VrmStudio from "./components/VrmStudio";
 import CompanionStage from "./components/CompanionStage";
 import {
+  readStageBackground,
+  writeStageBackground,
+  type StageBackgroundId,
+} from "./lib/stageBackgrounds";
+import {
   Activity,
   ArrowUp,
   AudioLines,
@@ -98,6 +103,7 @@ export default function App() {
   const [activeCompanion, setActiveCompanion] = useState<CompanionProfile | null>(null);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [avatarExpression, setAvatarExpression] = useState<VrmExpressionPreset>("neutral");
+  const [stageBackground, setStageBackground] = useState<StageBackgroundId>(() => readStageBackground());
   const [showCompanionStage, setShowCompanionStage] = useState(true);
   const [localRuntime, setLocalRuntime] = useState<LocalRuntimeStatus | null>(null);
   const [startingLocal, setStartingLocal] = useState(false);
@@ -129,6 +135,10 @@ export default function App() {
   useEffect(() => {
     autoSpeakRef.current = autoSpeak;
   }, [autoSpeak]);
+
+  useEffect(() => {
+    writeStageBackground(stageBackground);
+  }, [stageBackground]);
 
   const refreshActiveCompanion = useCallback(async () => {
     const profile = await invoke<CompanionProfile | null>("get_active_companion_profile");
@@ -672,7 +682,7 @@ export default function App() {
   );
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-stage-background={stageBackground}>
       <aside className="sidebar">
         <div className="brand-lockup">
           <div className="brand-mark"><img src="/brand/miyori-badge.png" alt="" /></div>
@@ -843,7 +853,9 @@ export default function App() {
                 companion={activeCompanion}
                 speaking={Boolean(speakingMessageId)}
                 expression={avatarExpression}
+                background={stageBackground}
                 onExpressionChange={setAvatarExpression}
+                onBackgroundChange={setStageBackground}
                 onOpenStudio={() => setShowVrmStudio(true)}
                 onHide={() => setShowCompanionStage(false)}
               />
@@ -980,6 +992,7 @@ export default function App() {
       )}
       {showVrmStudio && (
         <VrmStudio
+          background={stageBackground}
           onClose={() => {
             setShowVrmStudio(false);
             void refreshActiveCompanion();

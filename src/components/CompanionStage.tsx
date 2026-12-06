@@ -6,6 +6,11 @@ import {
 } from "../lib/vrm";
 import type { CompanionProfile } from "../lib/types";
 import type { VrmViewportStatus } from "../lib/vrmScene";
+import {
+  STAGE_BACKGROUNDS,
+  resolveStageBackground,
+  type StageBackgroundId,
+} from "../lib/stageBackgrounds";
 
 const LazyVrmViewport = lazy(() => import("./VrmViewport"));
 
@@ -13,19 +18,24 @@ export default function CompanionStage({
   companion,
   speaking,
   expression,
+  background,
   onExpressionChange,
+  onBackgroundChange,
   onOpenStudio,
   onHide,
 }: {
   companion: CompanionProfile | null;
   speaking: boolean;
   expression: VrmExpressionPreset;
+  background: StageBackgroundId;
   onExpressionChange: (preset: VrmExpressionPreset) => void;
+  onBackgroundChange: (id: StageBackgroundId) => void;
   onOpenStudio: () => void;
   onHide: () => void;
 }) {
   const [status, setStatus] = useState<VrmViewportStatus>({ state: "loading" });
   const avatarPath = companion?.avatarPath;
+  const stageBackground = resolveStageBackground(background);
 
   const statusLabel =
     status.state === "ready"
@@ -68,7 +78,11 @@ export default function CompanionStage({
         </div>
       </div>
 
-      <div className="companion-stage-frame">
+      <div
+        className="companion-stage-frame"
+        data-stage-background={stageBackground.id}
+        style={{ background: stageBackground.css }}
+      >
         {avatarPath ? (
           <>
             <Suspense fallback={<div className="vrm-viewport-skeleton">Preparing avatar…</div>}>
@@ -76,6 +90,7 @@ export default function CompanionStage({
                 avatarPath={avatarPath}
                 speaking={speaking}
                 expression={expression}
+                background={background}
                 onStatus={setStatus}
               />
             </Suspense>
@@ -104,6 +119,27 @@ export default function CompanionStage({
             </button>
           </div>
         )}
+      </div>
+
+      <div className="companion-scene-panel">
+        <div className="companion-expression-label">
+          <span>SCENE</span>
+          <span className="companion-expression-hint">{stageBackground.label}</span>
+        </div>
+        <div className="companion-scene-grid" role="group" aria-label="Stage background">
+          {STAGE_BACKGROUNDS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className={background === option.id ? "active" : ""}
+              style={{ backgroundImage: option.swatch }}
+              aria-pressed={background === option.id}
+              aria-label={option.label}
+              title={option.hint}
+              onClick={() => onBackgroundChange(option.id)}
+            />
+          ))}
+        </div>
       </div>
 
       {avatarPath ? (

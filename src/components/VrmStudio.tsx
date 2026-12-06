@@ -28,9 +28,12 @@ type VrmGenerationStatus = {
 export default function VrmStudio({
   onClose,
   onCompanionUpdated,
+  background,
 }: {
   onClose: () => void;
   onCompanionUpdated?: () => void;
+  /** Stage background id, shared with the chat rail. */
+  background?: string;
 }) {
   const [settings, setSettings] = useState<VrmSettings>({
     provider: "riggle",
@@ -319,7 +322,7 @@ export default function VrmStudio({
               <div className="vrm-preview-layout">
                 <div className="vrm-live-stage">
                   <Suspense fallback={<div className="vrm-viewport-skeleton">Preparing preview…</div>}>
-                    <LazyVrmViewport avatarPath={previewAvatarPath} expression={previewExpression} />
+                    <LazyVrmViewport avatarPath={previewAvatarPath} expression={previewExpression} background={background} />
                   </Suspense>
                 </div>
                 <div className="vrm-assign-panel">

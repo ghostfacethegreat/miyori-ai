@@ -124,6 +124,21 @@ This path sends text only to `http://127.0.0.1:11434` on your Mac. It cannot run
 
 Free models depend on the provider's current limits and can disappear. Miyori never switches to a paid model on its own. Gemini, DeepSeek, Hugging Face and custom OpenAI-compatible endpoints are modelled in the connection table but not connected yet.
 
+## Choose a VRM stage background
+
+With a companion avatar visible in the chat rail, use the **Scene** swatches under the avatar. Six presets are available:
+
+| Id | Mood |
+|---|---|
+| `aurora` | Original violet glow (default) |
+| `night` | Deep blue sky with stars |
+| `sunset` | Warm golden-hour gradient |
+| `sakura` | Soft blossom light |
+| `city` | Green night streets, matched to the mascot |
+| `studio` | Neutral portrait lighting |
+
+The choice is saved in local storage and applied to the chat rail, the VRM Studio preview, and the app shell wash. Backgrounds are plain CSS painted behind a transparent canvas, so they add no texture downloads and no extra render passes. Lighting is per-background and stays neutral enough that skin tones do not turn green.
+
 ## Optional in-app image-to-VRM generation
 
 1. Create a Riggle API key in the provider's developer account and purchase API tokens there if you choose to use the service.

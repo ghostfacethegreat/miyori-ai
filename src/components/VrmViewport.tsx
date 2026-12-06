@@ -3,11 +3,14 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { CircleAlert, LoaderCircle, RefreshCw } from "lucide-react";
 import type { VrmExpressionPreset } from "../lib/vrm";
 import type { VrmSceneController, VrmViewportStatus } from "../lib/vrmScene";
+import { resolveStageBackground } from "../lib/stageBackgrounds";
 
 type VrmViewportProps = {
   avatarPath: string;
   speaking?: boolean;
   expression?: VrmExpressionPreset;
+  /** Stage background id. Unknown values fall back to the default. */
+  background?: string;
   className?: string;
   onStatus?: (status: VrmViewportStatus) => void;
 };
@@ -31,6 +34,7 @@ export default function VrmViewport({
   avatarPath,
   speaking = false,
   expression = "neutral",
+  background,
   className,
   onStatus,
 }: VrmViewportProps) {
@@ -42,6 +46,8 @@ export default function VrmViewport({
   const documentVisibleRef = useRef(true);
   const speakingRef = useRef(speaking);
   const expressionRef = useRef(expression);
+  const stageBackground = resolveStageBackground(background);
+  const themeRef = useRef(stageBackground.theme);
 
   const [status, setStatus] = useState<VrmViewportStatus>(initialStatus);
   const [inView, setInView] = useState(false);
@@ -121,6 +127,7 @@ export default function VrmViewport({
           onStatus: publish,
           reducedMotion,
           maxPixelRatio: 2,
+          theme: themeRef.current,
         });
         if (cancelled) {
           controller.dispose();
@@ -162,6 +169,11 @@ export default function VrmViewport({
   }, [expression]);
 
   useEffect(() => {
+    themeRef.current = stageBackground.theme;
+    controllerRef.current?.setTheme(stageBackground.theme);
+  }, [stageBackground]);
+
+  useEffect(() => {
     const container = containerRef.current;
     if (!container || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver((entries) => {
@@ -194,6 +206,8 @@ export default function VrmViewport({
       ref={containerRef}
       className={`vrm-viewport ${className ?? ""}`.trim()}
       data-state={status.state}
+      data-stage-background={stageBackground.id}
+      style={{ background: stageBackground.css }}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
     >

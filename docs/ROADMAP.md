@@ -90,6 +90,7 @@ This roadmap is milestone-based. Each phase should finish with a working user jo
 - [x] Download generated VRM 1.0 files and the provider's expression-preview video into Miyori's app-data avatar directory.
 - [x] Add a live interactive 3D VRM viewport in the chat rail with lazy loading, idle breathing, blinking, expression presets, cursor look-at, and direct avatar assignment to companion profiles. Orbit controls and material/color customization remain open.
 - [x] Add an avatar adapter for chat speaking state, idle animation, expressions, and companion selection. Speaking motion is procedural and explicitly not audio-synchronized.
+- [x] Add selectable VRM stage backgrounds: pure CSS gradients behind a transparent canvas plus matching Three.js lighting presets, shared by the chat rail, the VRM Studio preview, and the app shell. Persisted as a local UI preference.
 - [ ] Add inspectable Miyori memory with edit, export, and delete controls.
 - [ ] Expose supported agent/provider settings without writing undocumented Goose internals.
 - [ ] Add skills with explicit provenance, install review, and permission boundaries.
