@@ -56,6 +56,9 @@ kbd { margin-left: auto; color: #8c8299; border: 1px solid rgba(220,205,248,.15)
 .attached-image { position: relative; display: block; width: 64px; height: 64px; border-radius: 9px; overflow: hidden; border: 1px solid rgba(204,185,237,.25); }
 .attached-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .attached-image-remove { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; display: grid; place-items: center; border: 0; border-radius: 999px; background: rgba(10,8,16,.72); color: #f0e9f9; cursor: pointer; }
+.tool-button.listening { border-color: rgba(255,120,160,.55); color: #ffc0d4; }
+.listening-chip { display: flex; align-items: center; gap: 7px; padding: 0 2px 8px; color: #e5a8c8; font-size: 11px; }
+.listening-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .camera-dialog { width: min(620px, 100%); }
 .camera-video { width: 100%; border-radius: 12px; background: #000; display: block; }
 .help-list p { margin: 0 0 8px; }

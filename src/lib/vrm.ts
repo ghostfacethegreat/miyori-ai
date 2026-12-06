@@ -29,6 +29,38 @@ export const VRM_EXPRESSION_OPTIONS: VrmExpressionOption[] = [
   { id: "surprised", label: "Surprised", candidates: ["surprised", "surprise"] },
 ];
 
+const EXPRESSION_KEYWORDS: Array<{ id: VrmExpressionPreset; words: string[] }> = [
+  { id: "happy", words: ["happy", "glad", "great", "wonderful", "awesome", "lovely", "fantastic", "brilliant", "exciting", "yay"] },
+  { id: "surprised", words: ["wow", "whoa", "surprised", "surprising", "surprise", "unbelievable", "incredible"] },
+  { id: "relaxed", words: ["calm", "relax", "relaxed", "breathe", "peaceful", "slowly", "rest"] },
+  { id: "sad", words: ["sorry", "sad", "miss you", "lonely", "hurt", "tears", "cry"] },
+  { id: "angry", words: ["angry", "frustrated", "annoyed", "unfair", "ridiculous", "unacceptable"] },
+];
+
+/**
+ * Picks an expression from an assistant reply's wording so the avatar reacts
+ * to what was actually said. Deterministic keyword scoring; neutral when
+ * nothing matches. This reads the reply text — it does not ask the model
+ * for emotion metadata the providers do not emit.
+ */
+export function expressionForText(text: string): VrmExpressionPreset {
+  const lowered = text.toLowerCase();
+  let best: VrmExpressionPreset = "neutral";
+  let bestScore = 0;
+  for (const { id, words } of EXPRESSION_KEYWORDS) {
+    let score = 0;
+    for (const word of words) {
+      const pattern = new RegExp(`\\b${word.replace(/\s+/g, "\\s+")}\\b`, "g");
+      score += lowered.match(pattern)?.length ?? 0;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = id;
+    }
+  }
+  return best;
+}
+
 /** Every candidate name used by the emotion presets. */
 export const VRM_EMOTION_CANDIDATES: string[] = Array.from(
   new Set(VRM_EXPRESSION_OPTIONS.flatMap((option) => option.candidates)),

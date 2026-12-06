@@ -35,6 +35,8 @@ import {
   KeyRound,
   Layers3,
   MessageCircle,
+  Mic,
+  MicOff,
   Paperclip,
   Plus,
   Settings2,
@@ -87,7 +89,13 @@ import type {
   LocalRuntimeStatus,
 } from "./lib/types";
 import { isLocalCompanionSession } from "./lib/types";
-import { isVrmAssetPath, type VrmExpressionPreset } from "./lib/vrm";
+import { expressionForText, isVrmAssetPath, type VrmExpressionPreset } from "./lib/vrm";
+import {
+  createSpeechRecognition,
+  speechRecognitionSupported,
+  transcriptFromEvent,
+  type SpeechRecognitionLike,
+} from "./lib/speech";
 
 type AttachedImage = { id: string; name: string; dataUrl: string };
 
@@ -165,6 +173,16 @@ export default function App() {
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
+  const [speechSupported] = useState(() => speechRecognitionSupported());
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [handsFree, setHandsFree] = useState(false);
+  const [interimTranscript, setInterimTranscript] = useState("");
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const listeningRef = useRef(false);
+  const handsFreeRef = useRef(false);
+  const resumeListeningRef = useRef(false);
+  const autoSendTimerRef = useRef<number | null>(null);
+  const sendRef = useRef<(() => Promise<void>) | null>(null);
 
   // When the server runs with MIYORI_SERVER_TOKEN, API calls answer 401
   // until the browser has the token. Offer the prompt once per dismissal.
@@ -508,6 +526,7 @@ export default function App() {
       if (activeSpeechIdRef.current === event.payload.speechId) {
         activeSpeechIdRef.current = null;
         setSpeakingMessageId(null);
+        maybeResumeListening();
       }
     }).then((stop) => {
       if (active) unlisten = stop;
@@ -583,16 +602,147 @@ export default function App() {
     setShowCamera(false);
   };
 
+  const clearAutoSendTimer = () => {
+    if (autoSendTimerRef.current !== null) {
+      window.clearTimeout(autoSendTimerRef.current);
+      autoSendTimerRef.current = null;
+    }
+  };
+
+  const scheduleAutoSend = () => {
+    if (!handsFreeRef.current) return;
+    clearAutoSendTimer();
+    autoSendTimerRef.current = window.setTimeout(() => {
+      autoSendTimerRef.current = null;
+      if (!runningIdRef.current) void sendRef.current?.();
+    }, 1100);
+  };
+
+  /** Restarts a hands-free microphone paused for a turn, once quiet. */
+  const maybeResumeListening = () => {
+    if (
+      !listeningRef.current ||
+      !handsFreeRef.current ||
+      !resumeListeningRef.current ||
+      activeSpeechIdRef.current
+    ) {
+      return;
+    }
+    resumeListeningRef.current = false;
+    try {
+      recognitionRef.current?.start();
+    } catch {
+      // Already running; the next onend will sort it out.
+    }
+  };
+
+  const startListening = () => {
+    if (!speechRecognitionSupported()) {
+      setNotice(
+        "This browser has no speech recognition. Chrome and Edge support the microphone button; typing always works.",
+      );
+      return;
+    }
+    // Barge-in: talking asks the companion to stop speaking first.
+    void invoke("stop_system_speech").catch(() => undefined);
+    activeSpeechIdRef.current = null;
+    setSpeakingMessageId(null);
+    recognitionRef.current?.abort();
+
+    const recognition = createSpeechRecognition();
+    if (!recognition) return;
+    recognitionRef.current = recognition;
+    recognition.onresult = (event) => {
+      const { finalText, interimText } = transcriptFromEvent(event);
+      setInterimTranscript(interimText);
+      if (finalText) {
+        setDraft((current) => (current.trim() ? `${current.trim()} ${finalText}` : finalText));
+        scheduleAutoSend();
+      }
+    };
+    recognition.onerror = (event) => {
+      setInterimTranscript("");
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        setNotice("Microphone permission was denied. Allow it in the browser to talk to Miyori.");
+        listeningRef.current = false;
+        setVoiceListening(false);
+      } else if (event.error !== "aborted" && event.error !== "no-speech") {
+        setNotice(`Speech recognition stopped (${event.error}).`);
+      }
+    };
+    recognition.onend = () => {
+      setInterimTranscript("");
+      if (!listeningRef.current || recognitionRef.current !== recognition) return;
+      if (handsFreeRef.current) {
+        // Keep the loop alive across silence, except mid-turn (resumed by
+        // maybeResumeListening once the reply and speech are done).
+        if (!runningIdRef.current && !resumeListeningRef.current) {
+          try {
+            recognition.start();
+          } catch {
+            // Already started.
+          }
+        }
+      } else {
+        listeningRef.current = false;
+        setVoiceListening(false);
+      }
+    };
+    try {
+      recognition.start();
+    } catch {
+      return;
+    }
+    listeningRef.current = true;
+    setVoiceListening(true);
+  };
+
+  const stopListening = () => {
+    listeningRef.current = false;
+    resumeListeningRef.current = false;
+    setVoiceListening(false);
+    setInterimTranscript("");
+    clearAutoSendTimer();
+    recognitionRef.current?.stop();
+    recognitionRef.current = null;
+  };
+
+  const toggleListening = () => {
+    if (listeningRef.current) stopListening();
+    else startListening();
+  };
+
+  const toggleHandsFree = () => {
+    const next = !handsFreeRef.current;
+    handsFreeRef.current = next;
+    setHandsFree(next);
+    if (next && !listeningRef.current) startListening();
+    if (!next) clearAutoSendTimer();
+  };
+
+  useEffect(
+    () => () => {
+      clearAutoSendTimer();
+      recognitionRef.current?.abort();
+      recognitionRef.current = null;
+    },
+    [],
+  );
+
   useEffect(() => {
     if (!finishedSessionId) return;
     const sessionId = finishedSessionId;
     setFinishedSessionId(null);
-    if (!autoSpeakRef.current) return;
     const messages = transcriptsRef.current[sessionId] ?? [];
     const last = [...messages].reverse().find(
       (message) => message.role === "assistant" && message.content.trim(),
     );
-    if (last) void speakMessage(last);
+    if (last) {
+      // The avatar reacts to the reply it just gave.
+      setAvatarExpression(expressionForText(last.content));
+      if (autoSpeakRef.current) void speakMessage(last);
+    }
+    maybeResumeListening();
   }, [finishedSessionId, speakMessage]);
 
   const createSession = async (): Promise<SessionSummary | null> => {
@@ -771,6 +921,13 @@ export default function App() {
     });
     runningIdRef.current = session.sessionId;
     setRunningSessionId(session.sessionId);
+    if (listeningRef.current) {
+      // Pause the microphone while the companion answers so it does not
+      // transcribe its own voice; hands-free resumes it afterwards.
+      resumeListeningRef.current = handsFreeRef.current;
+      clearAutoSendTimer();
+      recognitionRef.current?.stop();
+    }
     recordActivity(session.sessionId, {
       message: local
         ? `Talking with ${activeCompanion?.name ?? "your companion"} on this Mac`
@@ -818,8 +975,14 @@ export default function App() {
       if (!stopped) setNotice("No active Goose request was found to cancel.");
     } catch (error) {
       setNotice(`Could not stop the response: ${errorMessage(error)}`);
+    } finally {
+      maybeResumeListening();
     }
   };
+
+  useEffect(() => {
+    sendRef.current = send;
+  });
 
   const answerPermission = async (option: PermissionOption) => {
     if (!permissionRequest || resolvingPermission) return;
@@ -1142,6 +1305,12 @@ export default function App() {
                   ))}
                 </div>
               )}
+              {voiceListening && (
+                <div className="listening-chip" role="status">
+                  <Mic size={12} />
+                  <span>{interimTranscript ? `Listening… “${interimTranscript}”` : "Listening… talk now"}</span>
+                </div>
+              )}
               <textarea
                 ref={composerRef}
                 value={draft}
@@ -1160,6 +1329,17 @@ export default function App() {
                 <div className="composer-tools">
                   <button type="button" className="tool-button" onClick={() => void attachImage()} title="Attach an image for a vision-capable model" aria-label="Attach an image"><Paperclip size={16} /></button>
                   <button type="button" className="tool-button" onClick={() => setShowCamera(true)} title="Take a photo with your camera" aria-label="Take a photo with your camera"><Camera size={16} /></button>
+                  <button
+                    type="button"
+                    className={`tool-button ${voiceListening ? "listening" : ""}`}
+                    onClick={toggleListening}
+                    disabled={!speechSupported}
+                    aria-pressed={voiceListening}
+                    aria-label={voiceListening ? "Stop listening" : "Talk instead of typing"}
+                    title={speechSupported ? (voiceListening ? "Stop listening" : "Talk — your speech becomes the message") : "Speech recognition is not available in this browser (Chrome and Edge support it)"}
+                  >
+                    {voiceListening ? <MicOff size={16} /> : <Mic size={16} />}
+                  </button>
                   {onDeviceChat && localRuntime?.models.length ? (
                     <label className="model-picker">
                       <Cpu size={15} />
@@ -1184,6 +1364,18 @@ export default function App() {
                   )}
                 </div>
                 <div className="composer-right">
+                  {speechSupported && (
+                    <button
+                      type="button"
+                      className={`tool-button voice-toggle ${handsFree ? "active" : ""}`}
+                      aria-pressed={handsFree}
+                      title="Hands-free: send what you say after a pause, then listen again for your reply"
+                      onClick={toggleHandsFree}
+                    >
+                      <AudioLines size={15} />
+                      <span>{handsFree ? "Hands-free on" : "Hands-free"}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`tool-button voice-toggle ${autoSpeak ? "active" : ""}`}
@@ -1297,6 +1489,7 @@ export default function App() {
               <p><strong>⌘K / Ctrl + K</strong> jumps to the message box from anywhere.</p>
               <p>The paperclip attaches up to 4 images; the camera button takes a photo. Images go to the current model only when you send — pick a vision-capable model for photo questions. On-device chat uses models that accept images, if installed.</p>
               <p>Spoken replies use your browser&apos;s built-in voice for free (each companion can name a preferred voice). An optional ElevenLabs key in Settings enables neural speech for the test-voice button.</p>
+              <p>The microphone button turns speech into the message box (Chrome and Edge). Hands-free sends after you pause and listens again after each reply; talking while Miyori speaks stops the voice first. Audio goes to your browser&apos;s speech service, never to the Miyori server.</p>
               <p>Hide the companion with the box icon in the top bar when you want a plain chat.</p>
             </div>
             <div className="token-actions">

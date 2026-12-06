@@ -7,6 +7,7 @@ import {
   nextBlinkDelay,
   normalizeAvatarPath,
   pickExpressionName,
+  expressionForText,
   relaxedArmOffsets,
   RELAXED_ARM_ANGLE,
   VRM_EMOTION_CANDIDATES,
@@ -104,5 +105,22 @@ describe("relaxed arm pose", () => {
     const breathing = relaxedArmOffsets(1, 1);
     expect(breathing.leftUpperArm.x - calm.leftUpperArm.x).toBeLessThan(0.02);
     expect(breathing.leftUpperArm.y).toBeCloseTo(-breathing.rightUpperArm.y);
+  });
+});
+
+describe("expressionForText", () => {
+  it("reacts to happy, sad, angry, surprised and relaxed wording", () => {
+    expect(expressionForText("I am so happy and glad you came!")).toBe("happy");
+    expect(expressionForText("Wow, that is surprising!")).toBe("surprised");
+    expect(expressionForText("I am sorry, I miss you")).toBe("sad");
+    expect(expressionForText("That is frustrating and unfair")).toBe("angry");
+    expect(expressionForText("Take a calm breath and rest")).toBe("relaxed");
+  });
+
+  it("stays neutral for plain replies and respects word boundaries", () => {
+    expect(expressionForText("The meeting is at three.")).toBe("neutral");
+    expect(expressionForText("")).toBe("neutral");
+    expect(expressionForText("The gravely happy-looking statue stands")).toBe("happy");
+    expect(expressionForText("greatness awaits")).toBe("neutral");
   });
 });
