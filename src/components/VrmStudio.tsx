@@ -2,11 +2,12 @@ import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
 import {
   convertFileSrc,
   invoke,
+  isBrowser,
   pickAvatarFile,
   pickFile,
   uploadAvatarFile,
 } from "../lib/bridge";
-import { Box, Check, CircleAlert, CloudUpload, Copy, FileImage, FileUp, KeyRound, LoaderCircle, RefreshCw, Sparkles, UserRound, X } from "lucide-react";
+import { Box, Check, CircleAlert, CloudUpload, Copy, Download, FileImage, FileUp, KeyRound, LoaderCircle, RefreshCw, Sparkles, UserRound, X } from "lucide-react";
 import type { CompanionProfile } from "../lib/types";
 import { VRM_EXPRESSION_OPTIONS, type VrmExpressionPreset } from "../lib/vrm";
 
@@ -394,9 +395,18 @@ export default function VrmStudio({
                       ))}
                     </div>
                   </div>
+                  <a
+                    className="companion-secondary-button vrm-download-button"
+                    href={convertFileSrc(previewAvatarPath)}
+                    download={previewAvatarPath.split(/[\\/]/).filter(Boolean).pop() ?? "avatar.vrm"}
+                  >
+                    <Download size={14} /> Download .vrm
+                  </a>
                   <p className="vrm-provider-note">
-                    Local VRM files load through Tauri's asset protocol and are never uploaded. Chat speech motion is
-                    procedural while Miyori's voice plays; it is not audio-synced lip movement.
+                    {isBrowser
+                      ? "Avatar files are served by your Miyori server from its avatar folder and are never uploaded anywhere. "
+                      : "Local VRM files load through Tauri's asset protocol and are never uploaded. "}
+                    Chat speech motion is procedural while Miyori's voice plays; it is not audio-synced lip movement.
                   </p>
                 </div>
               </div>
@@ -415,6 +425,22 @@ export default function VrmStudio({
               <label className="vrm-path-field"><span>Imported avatar path</span><input readOnly value={importedAvatarPath} /></label>
             )}
           </section>
+          {isBrowser && (
+            <section className="vrm-generator-card">
+              <div className="vrm-section-heading">
+                <div><span className="vrm-step">—</span><h3>Create a model from an image</h3></div>
+                <span className="vrm-format-tag">DESKTOP BUILD</span>
+              </div>
+              <p className="vrm-provider-note">
+                Image-to-VRM generation with your own Riggle key runs in Miyori's desktop build; the browser
+                build does not pretend otherwise. Here, import is free: export a model from VRoid Studio (or use
+                any VRM you own), then preview it, try expressions and stage backgrounds, assign it to a
+                companion, or download the file again. Nothing leaves this Miyori server.
+              </p>
+            </section>
+          )}
+          {!isBrowser && (
+            <>
           <section className="vrm-generator-card">
             <div className="vrm-section-heading">
               <div><span className="vrm-step">01</span><h3>Connect the generator</h3></div>
@@ -498,10 +524,14 @@ export default function VrmStudio({
               )}
             </section>
           )}
+            </>
+          )}
         </div>
 
         <footer className="vrm-studio-footer">
-          <span>Generated files are saved locally in Miyori's app data / avatars folder. Your reference image is uploaded to Riggle for conversion.</span>
+          <span>{isBrowser
+            ? "Imported files stay in Miyori's avatar folder on this server. Nothing is uploaded."
+            : "Generated files are saved locally in Miyori's app data / avatars folder. Your reference image is uploaded to Riggle for conversion."}</span>
           <button className="companion-secondary-button" onClick={onClose}>Done</button>
         </footer>
       </section>

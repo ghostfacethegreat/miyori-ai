@@ -63,6 +63,7 @@ kbd { margin-left: auto; color: #8c8299; border: 1px solid rgba(220,205,248,.15)
 .camera-video { width: 100%; border-radius: 12px; background: #000; display: block; }
 .help-list p { margin: 0 0 8px; }
 .help-list p:last-child { margin-bottom: 0; }
+.vrm-download-button { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; margin-top: 10px; }
 .soon-label { margin-left: auto; color: #82788d; font: 8px var(--mono); letter-spacing: .6px; }
 .recent-label { margin-top: 31px; }
 .session-filter { width: 100%; height: 30px; margin: 0 0 8px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(28,23,39,.62); color: #d7cde2; font-size: 10px; outline: 0; }

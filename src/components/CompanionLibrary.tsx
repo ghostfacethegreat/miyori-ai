@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { invoke, pickAvatarFile, uploadAvatarFile } from "../lib/bridge";
+import { invoke, isBrowser, pickAvatarFile, uploadAvatarFile } from "../lib/bridge";
 import {
   Check,
   Download,
@@ -473,8 +473,9 @@ export default function CompanionLibrary({
                   )}
                 </div>
                 <small className="companion-field-hint">
-                  Imports are copied into Miyori's avatar folder and loaded through Tauri's asset protocol. Saving this
-                  profile persists the assignment across restarts.
+                  {isBrowser
+                    ? "Imports are copied into Miyori's avatar folder on this server and served from there. Saving this profile persists the assignment across restarts."
+                    : "Imports are copied into Miyori's avatar folder and loaded through Tauri's asset protocol. Saving this profile persists the assignment across restarts."}
                 </small>
                 {avatarPathInvalid && (
                   <small className="companion-field-warning">Choose a .vrm file. Other file types are not rendered.</small>
