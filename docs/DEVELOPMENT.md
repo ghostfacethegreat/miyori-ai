@@ -1,111 +1,131 @@
-# macOS development setup
+# Development
 
-The first verification target is an Apple Silicon Mac with 8 GB unified memory. The core chat path should not require local model hosting, a voice model, or an avatar renderer.
+Miyori targets an Apple Silicon Mac with 8 GB unified memory as its first verification machine, and its browser server and CLI are plain cross-platform Rust. The core chat path does not require a local model, a voice model or an avatar renderer.
 
 ## Prerequisites
 
-- macOS and Xcode Command Line Tools.
-- Git and GitHub CLI for repository work.
-- Node.js 22 or later.
-- pnpm 10 or later.
-- Rust stable toolchain.
-- Goose CLI installed and configured with a model provider.
+- Rust stable (`rustup` recommended).
+- Node.js 22+ and pnpm 10+ for the browser app.
+- Optional: [Ollama](https://ollama.com) for free local chat.
+- Optional: Xcode Command Line Tools only if you build the legacy desktop shell.
 
-Check the current environment:
-
-~~~bash
-xcode-select -p
-git --version
-gh --version
-node --version
-pnpm --version
+```bash
 rustc --version
 cargo --version
-goose --version
-~~~
+node --version
+pnpm --version
+ollama --version   # optional
+```
 
-If Command Line Tools are missing:
+## Quick start
 
-~~~bash
-xcode-select --install
-~~~
-
-Install only missing tools. Do not reinstall Goose or overwrite its existing configuration just for Miyori.
-
-## Start the app
-
-From the repository root:
-
-~~~bash
-./scripts/dev-mac.sh
-~~~
-
-The helper checks Node, pnpm, Rust, and Command Line Tools; installs project-local JavaScript dependencies; creates the Rust lockfile if it is missing; discovers Goose; and starts Tauri. It does not install Goose globally or modify the user's provider configuration.
-
-To run the steps manually:
-
-~~~bash
+```bash
 pnpm install
-cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
-pnpm tauri dev
-~~~
+pnpm build                       # type check + production browser bundle
+cargo run --manifest-path src-tauri/Cargo.toml --bin miyori -- serve
+```
 
-The first native build compiles Rust dependencies and can take longer than later launches.
+Open <http://127.0.0.1:8787>.
 
-If Goose is installed outside the process PATH, provide its absolute path:
+For a terminal-only session:
 
-~~~bash
-GOOSE_BINARY="/absolute/path/to/goose" ./scripts/dev-mac.sh
-~~~
+```bash
+cargo run --manifest-path src-tauri/Cargo.toml --bin miyori -- chat
+```
 
-The application can open without Goose, but agent chat remains disconnected until Goose is installed and configured.
+With Ollama running and a model installed:
 
-## Verify the first conversation
+```bash
+ollama pull llama3.2:3b
+```
 
-1. Confirm the Goose status is available in the sidebar.
-2. Create a session and select a narrow workspace folder.
-3. Send a small prompt that does not require tool access.
-4. Confirm streamed assistant text appears.
-5. Start a second turn in the same session and confirm context behaves as expected.
-6. When a permission request appears, inspect it and choose one of the offered options.
-7. Test rejection and the stop control.
-8. Close and reopen the app; check local session and transcript behavior.
-9. Repeat with a deliberately unavailable Goose path to verify the error message.
+## Live frontend development
 
-A workspace is a working directory, not a security sandbox. Goose tools run with the local permissions of the Goose process.
+Run the Rust server and Vite together. Vite proxies nothing by default, so the
+browser build talks to the same origin; for split development, start the server
+with `MIYORI_DEV=1` to allow the local Vite origin through CORS.
 
-## Commands
+```bash
+# terminal 1
+MIYORI_DEV=1 cargo run --manifest-path src-tauri/Cargo.toml --bin miyori -- serve
 
-Frontend:
+# terminal 2
+pnpm dev
+```
 
-~~~bash
+The Vite dev server runs at <http://127.0.0.1:1420>. API requests are relative,
+so use the built app served by Rust unless you add a proxy to `vite.config.ts`.
+
+## Checks
+
+```bash
 pnpm test
 pnpm build
-~~~
-
-Rust:
-
-~~~bash
-cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
-~~~
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+```
 
-Run checks relevant to every change. Run all frontend and Rust checks before declaring a milestone complete. A real-provider integration test and a native UI smoke test must be reported separately from unit tests.
+Report the commands you ran and their actual output. Do not claim a test passed
+without running it.
+
+## Configuration
+
+| Variable | Purpose |
+|---|---|
+| `MIYORI_DATA_DIR` | Database and secrets directory |
+| `MIYORI_HOST`, `MIYORI_PORT` | Browser server bind address |
+| `MIYORI_SERVER_TOKEN` | Required for a non-loopback bind |
+| `MIYORI_OLLAMA_URL` | Local Ollama address |
+| `MIYORI_MODEL` | Default local model |
+| `MIYORI_WEB_DIST` | Location of the built browser app |
+| `MIYORI_OPENROUTER_API_KEY` | Provider key without the secrets file |
+
+Data defaults to `~/Library/Application Support/com.ghostfacethegreat.miyori`
+on macOS, `$XDG_DATA_HOME/com.ghostfacethegreat.miyori` on Linux, and
+`%APPDATA%\com.ghostfacethegreat.miyori` on Windows.
+
+Never commit a real `.env`, a secrets file, a database, a chat log or an avatar
+you do not have the right to redistribute.
+
+## Provider setup
+
+In the browser: **Settings → Model providers**, paste an OpenRouter key, save,
+refresh the free catalog, choose a model, then **Chat with …**.
+
+Or in the terminal:
+
+```bash
+miyori auth set openrouter
+miyori config show
+```
+
+Keys are stored in the private secrets file (or the environment override) and
+are never returned to the frontend.
+
+## VRM development
+
+`@pixiv/three-vrm` is the rendering foundation. Import a `.vrm` or `.glb` file
+from the companion library or VRM Studio. Uploads are validated as binary glTF
+2 and stored under the data directory's `avatars/` folder. Image-to-VRM
+generation is a paid external provider and remains desktop-only.
+
+## Legacy desktop shell
+
+The Tauri shell is no longer part of the default build:
+
+```bash
+cargo check --manifest-path src-tauri/Cargo.toml --features desktop
+pnpm desktop
+```
+
+It exists only until the remote Goose/ACP runtime is migrated. Do not add new
+features to it.
 
 ## Troubleshooting
 
-- **Goose is not detected:** run which goose and set GOOSE_BINARY to the absolute executable path.
-- **Goose starts in Terminal but not from the desktop app:** GUI apps can inherit a shorter PATH. Set GOOSE_BINARY explicitly.
-- **The provider is not configured:** verify Goose directly in Terminal using its own setup flow. Miyori does not replace Goose credential management.
-- **A permission prompt does not receive an answer:** the request may have expired or the session may have closed. Retry the prompt and check the visible error.
-- **A session does not resume after restart:** not every ACP agent advertises load/resume capability. Treat this as agent-specific; a stored ID does not guarantee remote history recovery.
-- **The selected workspace is inaccessible:** choose a folder the current user can read and write.
-
-## Hardware constraints
-
-Use hosted inference or an already configured Goose provider for early testing. Keep the avatar renderer, speech recognition, and TTS optional until the core app is reliable. Measure startup time, CPU, and memory before enabling heavyweight runtimes by default.
-
-## Security reminders
-
-Never put provider keys in source code, frontend state, logs, screenshots, or Git commits. Never treat a selected workspace or permission dialog as a complete operating-system sandbox.
+- **`ollama offline`** — start Ollama with `ollama serve` and pull a model.
+- **Port already in use** — another Miyori server is running, or set `MIYORI_PORT`.
+- **Blank browser page** — run `pnpm build`; the server serves `dist/`.
+- **`miyori doctor`** prints the data directory, database, model, browser build,
+  port, provider and git status without ever printing a secret.

@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{FromRow, SqlitePool};
 
 #[derive(Debug, Clone, FromRow)]
@@ -46,10 +46,15 @@ pub async fn connect(data_dir: &Path) -> Result<SqlitePool, String> {
         .map_err(|error| format!("Could not create Miyori's data folder: {error}"))?;
 
     let database_path = data_dir.join("miyori.sqlite3");
-    let url = format!("sqlite:{}", database_path.display());
+    // Build options from a filesystem path instead of a `sqlite:` URL. The macOS
+    // app-data directory contains a space ("Application Support"), and naive
+    // URL formatting makes SQLite fail to open the database file.
+    let options = SqliteConnectOptions::new()
+        .filename(&database_path)
+        .create_if_missing(true);
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
-        .connect(&url)
+        .connect_with(options)
         .await
         .map_err(|error| format!("Could not open Miyori's database: {error}"))?;
 
@@ -198,6 +203,58 @@ pub async fn list_messages(pool: &SqlitePool, session_id: &str) -> Result<Vec<Ui
     .map_err(|error| format!("Could not load the transcript: {error}"))
 }
 
+pub async fn get_setting(pool: &SqlitePool, key: &str) -> Result<Option<String>, String> {
+    sqlx::query_scalar::<_, String>("SELECT value FROM app_settings WHERE key = ?")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
+        .map_err(|error| format!("Could not read Miyori setting: {error}"))
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingRow {
+    pub key: String,
+    pub value: String,
+    pub updated_at: i64,
+}
+
+pub async fn list_settings(pool: &SqlitePool) -> Result<Vec<SettingRow>, String> {
+    sqlx::query_as::<_, SettingRow>(
+        "SELECT key, value, updated_at FROM app_settings ORDER BY key ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("Could not list Miyori settings: {error}"))
+}
+
+pub async fn clear_agent_session_ids(pool: &SqlitePool) -> Result<(), String> {
+    sqlx::query(
+        "UPDATE sessions
+         SET goose_session_id = NULL, last_error = 'Agent runtime changed; a new agent session will be opened', updated_at = ?
+         WHERE goose_session_id IS NOT NULL",
+    )
+    .bind(now_ms())
+    .execute(pool)
+    .await
+    .map_err(|error| format!("Could not reset remote agent session references: {error}"))?;
+    Ok(())
+}
+
+pub async fn set_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), String> {
+    sqlx::query(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    )
+    .bind(key)
+    .bind(value)
+    .bind(now_ms())
+    .execute(pool)
+    .await
+    .map_err(|error| format!("Could not save Miyori setting: {error}"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +281,28 @@ mod tests {
             updated_at: 1,
             last_error: None,
         }
+    }
+
+    #[tokio::test]
+    async fn connect_opens_a_database_in_a_directory_with_spaces() {
+        let dir = std::env::temp_dir().join(format!("miyori data {}", new_id("db")));
+        let pool = connect(&dir)
+            .await
+            .expect("a directory with spaces should host a database");
+
+        let session = sample_session("session-with-spaces");
+        insert_session(&pool, &session)
+            .await
+            .expect("insert should work");
+        assert!(
+            get_session(&pool, "session-with-spaces")
+                .await
+                .expect("query should work")
+                .is_some()
+        );
+
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
@@ -295,5 +374,71 @@ mod tests {
                 .expect("message query should work")
                 .is_empty()
         );
+    }
+    #[tokio::test]
+    async fn app_settings_round_trip() {
+        let pool = test_pool().await;
+        set_setting(&pool, "agent.runtime.mode", "remote")
+            .await
+            .expect("setting should save");
+        assert_eq!(
+            get_setting(&pool, "agent.runtime.mode")
+                .await
+                .expect("setting should load")
+                .as_deref(),
+            Some("remote")
+        );
+        set_setting(&pool, "agent.runtime.mode", "local")
+            .await
+            .expect("setting should update");
+        assert_eq!(
+            get_setting(&pool, "agent.runtime.mode")
+                .await
+                .expect("setting should load")
+                .as_deref(),
+            Some("local")
+        );
+    }
+
+    #[tokio::test]
+    async fn runtime_reset_keeps_transcripts_but_clears_agent_session_ids() {
+        let pool = test_pool().await;
+        insert_session(&pool, &sample_session("session-runtime"))
+            .await
+            .expect("session should insert");
+        set_goose_session_id(&pool, "session-runtime", "remote-session-1")
+            .await
+            .expect("remote agent ID should save");
+        insert_message(
+            &pool,
+            "message-runtime",
+            "session-runtime",
+            "assistant",
+            "Transcript survives",
+        )
+        .await
+        .expect("transcript should insert");
+
+        clear_agent_session_ids(&pool)
+            .await
+            .expect("runtime reset should succeed");
+
+        let session = get_session(&pool, "session-runtime")
+            .await
+            .expect("session should query")
+            .expect("session should remain");
+        assert_eq!(session.goose_session_id, None);
+        assert!(
+            session
+                .last_error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("runtime changed")
+        );
+        let messages = list_messages(&pool, "session-runtime")
+            .await
+            .expect("messages should query");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].content, "Transcript survives");
     }
 }

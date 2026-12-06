@@ -11,23 +11,22 @@ Thanks for helping build Miyori. The project is in pre-alpha, so focused contrib
 
 ## Current technical baseline
 
-- Tauri 2 desktop application.
-- React + TypeScript + Vite frontend.
-- Rust backend.
-- Goose through stable ACP v1 and the official Rust SDK.
-- SQLite for Miyori-owned session and transcript persistence.
-- pnpm and Cargo for dependency management.
+- Browser application served by a Rust HTTP server (Axum).
+- `miyori` CLI sharing the same service layer and SQLite database.
+- React + TypeScript + Vite frontend through `src/lib/bridge.ts`.
+- Local Ollama chat and OpenAI-compatible provider chat.
+- Companions, agents, built-in skills, scoped memory and VRM rendering.
+- The Tauri desktop shell is an optional legacy Cargo feature, not the product.
 
 ## Good first contributions
 
-- Native Apple Silicon clean-install and real-provider verification.
-- ACP process cleanup and deterministic integration tests.
-- Multi-turn and restart edge-case coverage.
-- Companion profile schema and local profile library.
+- End-to-end browser tests for the main chat journey.
+- Provider integration tests behind an explicit API key.
+- ACP agent-runtime migration from the legacy desktop shell to the server.
 - Accessible profile editor and chat navigation.
-- VRM renderer evaluation and asset-license documentation.
-- User-inspectable memory and export/delete controls.
-- macOS diagnostics and onboarding.
+- Session export/import and a documented data-deletion flow.
+- VRM renderer improvements and asset-license documentation.
+- Diagnostics and onboarding polish across macOS and Linux.
 
 ## Pull requests
 

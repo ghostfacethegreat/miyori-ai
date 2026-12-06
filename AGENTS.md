@@ -1,83 +1,61 @@
 # Miyori coding-agent instructions
 
-You are contributing to **Miyori**, an open-source, macOS-first desktop AI companion built around Goose through the stable Agent Client Protocol (ACP).
+You are contributing to **Miyori**, an open-source AI companion and agent platform.
 
-## Current project state
+## Interfaces
 
-The repository already contains:
-- Tauri 2 desktop shell.
-- React + TypeScript + Vite frontend.
-- Rust application backend.
-- Goose discovery and stable ACP v1 integration.
-- Reusable ACP connection and managed session state.
-- SQLite-backed local session and transcript persistence.
-- Session creation, selection, listing, and closing.
-- Streamed assistant text, agent activity, cancellation, and a permission decision flow.
+Miyori has exactly two product interfaces:
 
-Do not follow older comments or documentation that describe the project as only a one-shot M1 scaffold. Inspect the current implementation first. Native Apple Silicon clean-install and real-provider end-to-end checks remain important verification gates.
+1. **Browser application** served by the Rust HTTP server (`src-tauri/src/web.rs`).
+2. **`miyori` CLI** (`src-tauri/src/cli.rs`).
 
-## Product boundary
+Both share the Rust service layer and one SQLite database. The legacy Tauri
+desktop shell (`desktop.rs`, `acp.rs`) is behind the `desktop` Cargo feature, is
+not built by default, and must not receive new features. Its remaining ACP
+functionality is being migrated to the shared server.
 
-- **Miyori owns:** desktop UX, companion identity, profiles, avatar presentation, user-facing settings, and Miyori-owned memory.
-- **Goose owns:** model/provider execution, agent loop, tool execution, MCP extensions, and its own session runtime.
-- **ACP is the boundary:** use the official stable v1 Rust SDK. Do not hand-roll JSON-RPC framing, fork Goose, or depend on undocumented Goose internals.
+## Current implementation
 
-## Product direction
+- Axum server with JSON API, SSE events, static browser app and optional bearer-token auth.
+- Local Ollama chat and OpenAI-compatible provider chat, streamed and persisted.
+- Companion profiles, active companion, agents, built-in skills and scoped memory.
+- Provider catalog and private secret storage.
+- VRM upload, validation, assignment and Three.js rendering.
+- CLI commands: start/serve, chat, ask, companion, agents, skills, memory, config, auth, sessions, history, models, status, doctor, update, version.
+- Legacy desktop: remote Goose ACP, OS keyring, native speech, paid VRM generation.
 
-Build a private companion experience with three connected surfaces:
+## Workflow
 
-1. **Companion library:** searchable local cards with name, avatar, tagline, tags, and truthful status.
-2. **Companion profile:** identity, personality, avatar, voice, and supported configuration in one inspectable view.
-3. **Conversation:** reliable sessions, clear activity, accessible streaming, and explicit permission decisions.
-
-Use discoverability, identity cards, profile detail, and progressive customization as product inspiration. Do not copy Character.AI branding, assets, private code, or public engagement mechanics. Miyori's first preview is local-first; do not invent follower counts, chat counts, trending rankings, or a social feed.
-
-Use the engineering lesson from small companion projects: keep agent execution, profile configuration, voice, and avatar rendering behind clear boundaries. Apply that principle to the existing Rust/Tauri/React stack; do not introduce Python or replace the current stack.
-
-## Engineering workflow
-
-1. Inspect the current branch, recent commits, open PRs, issues, tests, manifests, and relevant source files before editing.
-2. Read README.md, docs/ARCHITECTURE.md, docs/DEVELOPMENT.md, docs/ROADMAP.md, and this file. Treat code and test results as the source of truth when docs disagree, then fix stale docs.
-3. Define one narrow vertical slice with an acceptance checklist before implementation.
-4. Trace the whole path: UI state → Tauri command/event → Rust service → ACP/SQLite → user-visible result.
-5. Prefer focused modules and small components when they improve readability. Do not split files or add crates only to make the directory tree look larger.
-6. Reuse existing dependencies unless a new dependency has a clear, measured benefit.
-7. Keep profile, memory, and UI-owned data separate from Goose-owned credentials and internal files.
-8. Add tests for state transitions, validation, permission decisions, cancellation, migrations, and failure paths.
-9. Run relevant checks, then run the full frontend and Rust checks before handoff whenever the environment supports them.
-10. Update the roadmap and documentation in the same change when behavior or project status changes.
+1. Inspect the branch, recent commits, tests and relevant source before editing.
+2. Read `README.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT.md`, `ROADMAP.md` and this file. Code and real test output beat stale docs.
+3. Write down one narrow vertical slice and its acceptance checks.
+4. Trace the whole path: browser/CLI → API or service → SQLite/provider → visible result.
+5. Reuse existing modules. Do not split files or add crates to make the tree look bigger.
+6. Add tests for state transitions, validation, migrations, permissions and failure paths.
+7. Run `pnpm test`, `pnpm build`, `cargo test`, `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` before handoff.
+8. Update the docs and roadmap in the same change when behavior changes.
 
 ## Safety and privacy
 
-- Never commit API keys, OAuth tokens, Goose configuration, chat logs, personal memory, or private avatar/voice assets.
+- Never commit API keys, tokens, databases, chat logs, memory or private avatars.
 - Never auto-approve a tool permission request.
-- Only return permission option IDs that the connected agent actually offered.
-- Cancel pending permission requests on timeout, shutdown, and session teardown.
-- A selected workspace is a working directory, not a complete OS sandbox.
-- Do not silently broaden a workspace to the user's home directory.
-- Do not execute arbitrary downloaded skills, plugins, or avatar scripts.
-- Respect all third-party dependency, model, voice, font, and asset licenses.
-
-## Performance constraints
-
-The first verification target is an Apple Silicon Mac with 8 GB unified memory. Keep the application responsive and avoid requiring local model hosting, large model downloads, or an always-on avatar renderer for the core chat path. Measure memory and startup cost before adding heavyweight runtimes.
+- Secrets go in the private `0600` secrets file or a documented environment variable, never SQLite or the browser.
+- Do not serve arbitrary filesystem paths from the HTTP server.
+- Do not execute downloaded skill or avatar code.
+- A workspace is a working directory, not an OS sandbox.
+- Do not bind the server beyond loopback without `MIYORI_SERVER_TOKEN`.
+- Respect every dependency, model, voice, font and asset license.
 
 ## Definition of done
 
-A task is not complete until:
 - The user-visible path works end to end.
 - Tests cover the changed behavior.
-- Relevant build, test, format, and lint commands have been run.
-- Documentation and roadmap match the code.
-- Known limitations are stated without exaggeration.
+- Build, test, format and lint commands have actually been run.
+- Documentation matches the code.
+- Limitations are stated without exaggeration.
 
-## Handoff format
+## Handoff
 
-Report:
-- User-visible outcome.
-- Files changed.
-- Tests and commands run with actual results.
-- Known limitations or blockers.
-- The next smallest high-value task.
-
-Never claim completion or test success without evidence.
+Report the user-visible outcome, files changed, commands run with real results,
+known limitations, and the next smallest high-value task. Never claim completion
+or test success without evidence.

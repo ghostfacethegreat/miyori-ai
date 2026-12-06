@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: release (${{ matrix.target_name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target_name: aarch64-apple-darwin
+          - os: ubuntu-22.04
+            target_name: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify the tag matches the package versions
+        run: |
+          set -eu
+          TAG="${GITHUB_REF_NAME:-}"
+          case "$TAG" in
+            v*) ;;
+            *) echo "::error::Releases must be published from a v* tag (got '$TAG'). Tag the commit first, e.g. git tag v0.2.0."; exit 1 ;;
+          esac
+          VERSION_FROM_TAG="${TAG#v}"
+          grep -q "^version = \"${VERSION_FROM_TAG}\"" src-tauri/Cargo.toml \
+            || { echo "::error::Tag $TAG does not match src-tauri/Cargo.toml version."; exit 1; }
+          grep -q "\"version\": \"${VERSION_FROM_TAG}\"" package.json \
+            || { echo "::error::Tag $TAG does not match package.json version."; exit 1; }
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Test the Rust service layer and CLI
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build the CLI and browser server
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin miyori
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Build the browser app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm build
+
+      - name: Package
+        run: |
+          set -eu
+          TAG="${GITHUB_REF_NAME:-dev}"
+          NAME="miyori-${TAG}-${{ matrix.target_name }}"
+          mkdir -p "release/${NAME}/bin"
+          cp src-tauri/target/release/miyori "release/${NAME}/bin/miyori"
+          cp -R dist "release/${NAME}/dist"
+          cp README.md LICENSE NOTICE "release/${NAME}/"
+          tar -C release -czf "release/${NAME}.tar.gz" "${NAME}"
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "release/${NAME}.tar.gz" > "release/${NAME}.tar.gz.sha256"
+          else
+            shasum -a 256 "release/${NAME}.tar.gz" > "release/${NAME}.tar.gz.sha256"
+          fi
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.tar.gz
+            release/*.sha256
+          generate_release_notes: true
+          draft: false

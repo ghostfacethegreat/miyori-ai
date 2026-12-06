@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { invoke, isBrowser, pickAvatarFile, uploadAvatarFile } from "../lib/bridge";
 import {
+  Check,
   Download,
+  FileUp,
   Plus,
   Search,
   Sparkles,
@@ -11,18 +13,10 @@ import {
   X,
 } from "lucide-react";
 
-type CompanionProfile = {
-  id: string;
-  name: string;
-  tagline: string;
-  description: string;
-  personality: string;
-  tags: string;
-  avatarPath: string | null;
-  voiceId: string | null;
-  createdAt: number;
-  updatedAt: number;
-};
+import type { CompanionProfile } from "../lib/types";
+import { isVrmAssetPath } from "../lib/vrm";
+
+const LazyVrmViewport = lazy(() => import("./VrmViewport"));
 
 type ProfileInput = {
   name: string;
@@ -85,7 +79,15 @@ function safeFilename(value: string): string {
     .replace(/^-|-$/g, "") || "companion";
 }
 
-export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
+export default function CompanionLibrary({
+  onClose,
+  onUse,
+  activeProfileId,
+}: {
+  onClose: () => void;
+  onUse: (profile: CompanionProfile | null) => void;
+  activeProfileId: string | null;
+}) {
   const [profiles, setProfiles] = useState<CompanionProfile[]>([]);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -93,6 +95,8 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [importingAvatar, setImportingAvatar] = useState(false);
+  const [avatarPreviewPath, setAvatarPreviewPath] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -126,12 +130,14 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
   const startNew = () => {
     setEditingId(null);
     setDraft(emptyDraft());
+    setAvatarPreviewPath(null);
     setError(null);
   };
 
   const editProfile = (profile: CompanionProfile) => {
     setEditingId(profile.id);
     setDraft(toDraft(profile));
+    setAvatarPreviewPath(isVrmAssetPath(profile.avatarPath) ? profile.avatarPath : null);
     setError(null);
   };
 
@@ -239,6 +245,25 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const importAvatar = async () => {
+    const file = await pickAvatarFile();
+    if (!file) return;
+
+    setImportingAvatar(true);
+    setError(null);
+    try {
+      const path = await uploadAvatarFile(file);
+      setDraft((current) => ({ ...current, avatarPath: path }));
+      setAvatarPreviewPath(path);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setImportingAvatar(false);
+    }
+  };
+
+  const avatarPathInvalid = Boolean(draft.avatarPath.trim()) && !isVrmAssetPath(draft.avatarPath);
+
   return (
     <div className="companion-library-backdrop">
       <section
@@ -281,6 +306,11 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
             <button className="companion-secondary-button" onClick={() => importRef.current?.click()}>
               <Upload size={14} /> Import
             </button>
+            {activeProfileId && (
+              <button className="companion-secondary-button" onClick={() => onUse(null)}>
+                Clear active companion
+              </button>
+            )}
             <button className="companion-primary-button" onClick={startNew}>
               <Plus size={15} /> New profile
             </button>
@@ -318,6 +348,15 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
                     </span>
                   </button>
                   <div className="companion-profile-actions">
+                    <button
+                      className="companion-secondary-button companion-use-button"
+                      onClick={() => onUse(profile)}
+                      disabled={activeProfileId === profile.id}
+                      aria-label={activeProfileId === profile.id ? `${profile.name} is active` : `Use ${profile.name} in chat`}
+                    >
+                      {activeProfileId === profile.id ? <Check size={13} /> : <Sparkles size={13} />}
+                      {activeProfileId === profile.id ? "Active" : "Use in chat"}
+                    </button>
                     <button
                       className="icon-button tiny"
                       onClick={() => exportProfile(profile)}
@@ -398,15 +437,57 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
                   placeholder="coding, concise, creative"
                 />
               </label>
-              <label className="companion-field">
-                <span>Avatar file path <small>optional</small></span>
-                <input
-                  value={draft.avatarPath}
-                  onChange={(event) => setDraft((current) => ({ ...current, avatarPath: event.target.value }))}
-                  maxLength={1024}
-                  placeholder="/path/to/avatar.vrm"
-                />
-              </label>
+              <div className="companion-field companion-field-wide companion-avatar-field">
+                <span>VRM avatar <small>optional · local import is free</small></span>
+                <div className="companion-avatar-row">
+                  <input
+                    value={draft.avatarPath}
+                    onChange={(event) => setDraft((current) => ({ ...current, avatarPath: event.target.value }))}
+                    onBlur={(event) => {
+                      const path = event.target.value.trim();
+                      setAvatarPreviewPath(isVrmAssetPath(path) ? path : null);
+                    }}
+                    maxLength={1024}
+                    placeholder="/path/to/avatar.vrm"
+                    aria-label="VRM avatar file path"
+                  />
+                  <button
+                    type="button"
+                    className="companion-secondary-button"
+                    onClick={() => void importAvatar()}
+                    disabled={importingAvatar}
+                  >
+                    <FileUp size={14} /> {importingAvatar ? "Importing…" : "Import VRM"}
+                  </button>
+                  {draft.avatarPath && (
+                    <button
+                      type="button"
+                      className="companion-secondary-button"
+                      onClick={() => {
+                        setDraft((current) => ({ ...current, avatarPath: "" }));
+                        setAvatarPreviewPath(null);
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <small className="companion-field-hint">
+                  {isBrowser
+                    ? "Imports are copied into Miyori's avatar folder on this server and served from there. Saving this profile persists the assignment across restarts."
+                    : "Imports are copied into Miyori's avatar folder and loaded through Tauri's asset protocol. Saving this profile persists the assignment across restarts."}
+                </small>
+                {avatarPathInvalid && (
+                  <small className="companion-field-warning">Choose a .vrm file. Other file types are not rendered.</small>
+                )}
+                {avatarPreviewPath && (
+                  <div className="companion-avatar-preview">
+                    <Suspense fallback={<div className="vrm-viewport-skeleton">Preparing avatar preview…</div>}>
+                      <LazyVrmViewport avatarPath={avatarPreviewPath} expression="neutral" />
+                    </Suspense>
+                  </div>
+                )}
+              </div>
               <label className="companion-field">
                 <span>Voice ID <small>optional</small></span>
                 <input
@@ -419,7 +500,7 @@ export default function CompanionLibrary({ onClose }: { onClose: () => void }) {
             </div>
 
             <div className="companion-editor-footer">
-              <p>Profiles are stored locally. Avatar rendering, voice playback, and applying personality notes to Goose are separate integration steps.</p>
+              <p>Profiles stay in local storage. The selected companion's identity and personality notes are included with each message sent to your remote agent, or to local Goose when you choose local mode.</p>
               <div>
                 <button type="button" className="companion-secondary-button" onClick={startNew}>
                   Clear

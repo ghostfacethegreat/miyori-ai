@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Miyori AI — Your companion. Your agents. Your world.</title>
+    <meta
+      name="description"
+      content="Miyori is an open-source AI companion and agent platform with a browser app and a real terminal interface. Free to use, bring your own model, or run one locally."
+    />
+    <meta property="og:title" content="Miyori AI" />
+    <meta property="og:description" content="Your companion. Your agents. Your world." />
+    <meta property="og:image" content="https://ghostfacethegreat.github.io/miyori-ai/assets/screenshot-chat.png" />
+    <meta property="og:url" content="https://ghostfacethegreat.github.io/miyori-ai/" />
+    <link rel="icon" href="assets/miyori-badge.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-header">
+      <a class="brand" href="#top" aria-label="Miyori home">
+        <img src="assets/miyori-badge.png" alt="" width="32" height="32" />
+        <span>miyori</span>
+      </a>
+      <nav aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="#cli">CLI</a>
+        <a href="#developers">Developers</a>
+        <a class="nav-cta" href="https://github.com/ghostfacethegreat/miyori-ai">GitHub</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <div class="hero-copy">
+          <p class="eyebrow">OPEN SOURCE · BROWSER + TERMINAL</p>
+          <h1>Your companion.<br />Your agents.<br /><em>Your world.</em></h1>
+          <p class="lede">
+            Miyori is a free, customizable AI companion platform. Shape a personality,
+            give it skills and memory, import a VRM avatar, and talk to it from a
+            browser or your terminal. Bring your own model or run one locally.
+          </p>
+          <div class="hero-actions">
+            <a class="button primary" href="#install">Install Miyori</a>
+            <a class="button ghost" href="https://github.com/ghostfacethegreat/miyori-ai">View source</a>
+          </div>
+          <p class="fine">MIT licensed · No subscription · Your keys stay on your machine</p>
+        </div>
+        <div class="hero-art">
+          <img src="assets/miyori-badge.png" alt="Miyori mascot badge" width="320" height="320" />
+        </div>
+      </section>
+
+      <section class="showcase" aria-label="Miyori screenshots">
+        <figure>
+          <img src="assets/screenshot-chat.png" alt="The Miyori browser app showing a companion conversation, local model picker and session list." />
+          <figcaption>The browser application, running against the Rust server.</figcaption>
+        </figure>
+        <figure class="showcase-mobile">
+          <img src="assets/screenshot-mobile.png" alt="Miyori's responsive mobile layout." />
+          <figcaption>Responsive by design.</figcaption>
+        </figure>
+      </section>
+
+      <section class="section" id="features">
+        <div class="section-head">
+          <p class="eyebrow">WHAT IT DOES</p>
+          <h2>Small, real features over a wall of buttons.</h2>
+        </div>
+        <div class="cards">
+          <article class="card">
+            <h3>Companions with identity</h3>
+            <p>Name, tagline, personality and an optional VRM avatar. The active companion's context travels with each message.</p>
+          </article>
+          <article class="card">
+            <h3>Agents that reuse instructions</h3>
+            <p>Create an agent, give it a model preference and skills, and select it for a conversation.</p>
+          </article>
+          <article class="card">
+            <h3>Memory you can inspect</h3>
+            <p>Scoped notes for everything, one companion, or one agent. List, edit and delete every entry.</p>
+          </article>
+          <article class="card">
+            <h3>Local or hosted models</h3>
+            <p>Chat through Ollama on your machine or an OpenAI-compatible provider you configure. Free models are detected live.</p>
+          </article>
+          <article class="card">
+            <h3>Two real interfaces</h3>
+            <p>The browser app and the <code>miyori</code> CLI share one database. Start in the terminal, continue in the browser.</p>
+          </article>
+          <article class="card">
+            <h3>VRM companions</h3>
+            <p>Import a <code>.vrm</code> or <code>.glb</code> avatar and render it with Three.js and <code>@pixiv/three-vrm</code>.</p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section split" id="install">
+        <div>
+          <p class="eyebrow">INSTALL</p>
+          <h2>One command when a release exists. Source always works.</h2>
+          <p class="muted">
+            The installer only downloads an official GitHub release and verifies its
+            checksum. If nothing has been published yet, it tells you so and prints the
+            source build instead of installing something imaginary.
+          </p>
+        </div>
+        <div class="terminal" role="img" aria-label="Installation commands">
+          <div class="terminal-bar"><span></span><span></span><span></span></div>
+          <pre><code><span class="comment"># one-command installer</span>
+curl -fsSL https://raw.githubusercontent.com/ghostfacethegreat/miyori-ai/main/install.sh | sh
+
+<span class="comment"># or build from source</span>
+git clone https://github.com/ghostfacethegreat/miyori-ai.git
+cd miyori-ai
+pnpm install &amp;&amp; pnpm build
+cargo install --path src-tauri --bin miyori
+
+<span class="comment"># then</span>
+miyori doctor
+miyori start</code></pre>
+        </div>
+      </section>
+
+      <section class="section" id="cli">
+        <div class="section-head">
+          <p class="eyebrow">TERMINAL</p>
+          <h2>The CLI is a first-class interface, not a launcher.</h2>
+        </div>
+        <div class="command-grid">
+          <div class="command"><code>miyori start</code><span>Run the browser app</span></div>
+          <div class="command"><code>miyori chat</code><span>Talk to your companion</span></div>
+          <div class="command"><code>miyori ask "..."</code><span>One-shot turn</span></div>
+          <div class="command"><code>miyori agents create</code><span>Build a reusable agent</span></div>
+          <div class="command"><code>miyori skills list</code><span>Inspect enabled skills</span></div>
+          <div class="command"><code>miyori memory add</code><span>Save a scoped note</span></div>
+          <div class="command"><code>miyori auth status</code><span>See which keys exist</span></div>
+          <div class="command"><code>miyori doctor</code><span>Diagnose the install</span></div>
+        </div>
+      </section>
+
+      <section class="section split" id="developers">
+        <div>
+          <p class="eyebrow">DEVELOPERS</p>
+          <h2>A small Rust core and a typed browser client.</h2>
+          <p class="muted">
+            The HTTP server, CLI and shared services are Rust. The interface is React
+            and TypeScript. Every frontend action goes through
+            <code>src/lib/bridge.ts</code>, so the desktop shell is no longer required.
+          </p>
+        </div>
+        <div class="links">
+          <a href="https://github.com/ghostfacethegreat/miyori-ai/blob/main/docs/ARCHITECTURE.md">Architecture guide <span>→</span></a>
+          <a href="https://github.com/ghostfacethegreat/miyori-ai/blob/main/docs/DEVELOPMENT.md">Development setup <span>→</span></a>
+          <a href="https://github.com/ghostfacethegreat/miyori-ai/blob/main/CONTRIBUTING.md">Contributing <span>→</span></a>
+          <a href="https://github.com/ghostfacethegreat/miyori-ai/blob/main/SECURITY.md">Security policy <span>→</span></a>
+          <a href="https://github.com/ghostfacethegreat/miyori-ai">Repository <span>→</span></a>
+        </div>
+      </section>
+
+      <section class="section note">
+        <h2>Free, and honest about it.</h2>
+        <p class="muted">
+          Miyori has no subscription and no mandatory credits. Local models cost nothing
+          beyond your hardware. External providers may charge you directly for their
+          models or voices, and Miyori never buys anything on your behalf.
+        </p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div>
+        <img src="assets/miyori-badge.png" alt="" width="26" height="26" />
+        <span>Miyori AI</span>
+      </div>
+      <p>Your companion. Your agents. Your world.</p>
+      <div class="footer-links">
+        <a href="https://github.com/ghostfacethegreat/miyori-ai">GitHub</a>
+        <a href="https://github.com/ghostfacethegreat/miyori-ai/blob/main/LICENSE">MIT License</a>
+      </div>
+    </footer>
+  </body>
+</html>
