@@ -2,22 +2,25 @@
 
 ## Mascot and badge
 
-- **Source artwork:** `docs/assets/miyori-source.jpg`, supplied by the project owner.
-- **Ownership:** the owner states that the artwork is theirs or that they have the
-  artist's permission to use it. Miyori records that assertion; it is not a legal
-  certification.
+- **Current artwork:** `docs/assets/miyori-source.jpg`, a green-toned portrait
+  supplied by the project owner on 2026-12-05. It replaced an earlier
+  owner-supplied portrait; the earlier version remains in git history.
+- **Ownership:** the owner states that each supplied artwork is theirs or that
+  they have the artist's permission to use it. Miyori records that assertion; it
+  is not a legal certification.
 - **Generated assets:** `docs/assets/miyori-badge.png` (1024px circular badge),
   `docs/assets/miyori-icon.png` (1024px macOS squircle icon master), and
   `public/brand/miyori-badge.png` (256px in-app/favicon badge). All are produced
   from the source by `scripts/make-brand-assets.py`.
-- **Deliberate crop:** the portrait is cropped above the shirt graphic, so the
-  GitHub mark in the source photograph never appears in Miyori's branding. Miyori
-  is not affiliated with, endorsed by, or sponsored by GitHub.
+- **Crop:** the badge is a circular crop of the head and shoulders; the app icon
+  is a full-bleed squircle of the same area so the face stays legible at 32px.
+- **Colour:** the art is quantised to a 256-colour palette with alpha preserved,
+  which roughly halves every generated file without a visible change.
 - **Regenerate:** `python3 scripts/make-brand-assets.py` then
   `pnpm tauri icon docs/assets/miyori-icon.png`.
 - **README banner:** `docs/assets/miyori-banner.svg` embeds the badge as a PNG
   data URI, so GitHub renders the mascot without depending on a separate asset
-  request. The previous text glyph is no longer used anywhere in the app.
+  request. No text glyph is used anywhere in the app.
 
 ## Notes
 
