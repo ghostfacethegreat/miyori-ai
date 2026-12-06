@@ -55,10 +55,14 @@ pub async fn resolve_backend(
             .ok_or_else(|| "That provider connection no longer exists.".to_string())?;
         let account = providers::secret_account(connection.kind, &connection.id);
         let api_key = secrets::get(&account)?.ok_or_else(|| {
-            format!(
-                "Add an API key for {} first (miyori auth set {}).",
-                connection.label, account
-            )
+            if matches!(connection.kind, providers::ProviderKind::Openrouter) {
+                "Add an OpenRouter API key first (miyori auth set openrouter).".to_string()
+            } else {
+                format!(
+                    "Add an API key for {} in Miyori's provider settings first.",
+                    connection.label
+                )
+            }
         })?;
         let model = requested_model
             .map(str::to_string)
