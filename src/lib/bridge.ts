@@ -165,7 +165,12 @@ export async function invoke<T = unknown>(command: string, args?: Args): Promise
       lastChatSessionId = id;
       return request<T>(`/sessions/${encodeURIComponent(id)}/chat`, {
         method: "POST",
-        body: jsonBody({ prompt: args?.prompt, agentId: args?.agentId, model: args?.model }),
+        body: jsonBody({
+          prompt: args?.prompt,
+          agentId: args?.agentId,
+          model: args?.model,
+          images: Array.isArray(args?.images) ? args.images : [],
+        }),
       });
     }
     case "cancel_prompt": {
@@ -295,6 +300,17 @@ export async function invoke<T = unknown>(command: string, args?: Args): Promise
       }
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
+      // A companion's voiceId names a browser voice (or its language).
+      // Best effort: getVoices() is empty until the browser loads voices.
+      const wanted = typeof args?.voiceId === "string" ? args.voiceId.trim() : "";
+      if (wanted) {
+        const voices = window.speechSynthesis.getVoices();
+        const match =
+          voices.find((voice) => voice.name === wanted) ??
+          voices.find((voice) => voice.name.toLowerCase().includes(wanted.toLowerCase())) ??
+          voices.find((voice) => voice.lang.toLowerCase() === wanted.toLowerCase());
+        if (match) utterance.voice = match;
+      }
       utterance.onend = () =>
         emitLocal("miyori:system_speech_finished", { speechId });
       utterance.onerror = () =>

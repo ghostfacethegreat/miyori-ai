@@ -36,6 +36,40 @@ pub struct LocalRuntime {
 pub struct ChatMessage {
     pub role: String,
     pub content: String,
+    /// Attached images as data URLs (vision turns only). Backends translate
+    /// them into their own payload shapes at the boundary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<Vec<String>>,
+}
+
+/// Ollama expects bare base64 strings in a message's `images` field.
+pub fn ollama_payload_messages(messages: &[ChatMessage]) -> Vec<serde_json::Value> {
+    messages
+        .iter()
+        .map(|message| {
+            let mut value = serde_json::json!({
+                "role": message.role,
+                "content": message.content,
+            });
+            if let Some(images) = &message.images
+                && !images.is_empty()
+            {
+                let bare: Vec<String> = images
+                    .iter()
+                    .map(|image| {
+                        image
+                            .split_once(',')
+                            .map(|(_, data)| data.to_string())
+                            .unwrap_or_else(|| image.clone())
+                    })
+                    .collect();
+                value["images"] = serde_json::Value::Array(
+                    bare.into_iter().map(serde_json::Value::String).collect(),
+                );
+            }
+            value
+        })
+        .collect()
 }
 
 #[derive(Debug, Default)]
@@ -276,7 +310,7 @@ pub async fn stream_chat(
 
     let body = serde_json::json!({
         "model": model,
-        "messages": messages,
+        "messages": ollama_payload_messages(messages),
         "stream": true,
         "options": {
             "temperature": 0.8,
@@ -424,6 +458,7 @@ mod tests {
         let messages = vec![ChatMessage {
             role: "user".to_string(),
             content: "Reply with exactly the word: hello".to_string(),
+            images: None,
         }];
         let outcome = stream_chat(&runtime.base_url, &model, &messages, &mut cancel_rx, |_| {})
             .await

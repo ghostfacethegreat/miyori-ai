@@ -669,6 +669,9 @@ struct ChatInput {
     agent_id: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    /// Vision attachments as data URLs (see chat::validate_image_data_urls).
+    #[serde(default)]
+    images: Vec<String>,
 }
 
 async fn send_message(
@@ -682,6 +685,7 @@ async fn send_message(
     if session.last_error.is_some() {
         db::set_session_error(&state.pool, &id, None).await?;
     }
+    chat::validate_image_data_urls(&input.images).map_err(ApiError::bad)?;
 
     let (cancel_tx, mut cancel_rx) = mpsc::unbounded_channel();
     state.cancels.lock().await.insert(id.clone(), cancel_tx);
@@ -701,6 +705,7 @@ async fn send_message(
             &input.prompt,
             input.agent_id.as_deref(),
             input.model.as_deref(),
+            &input.images,
             &mut cancel_rx,
             on_token,
         )

@@ -287,6 +287,7 @@ async fn run_turn(
     let mut messages = vec![ollama::ChatMessage {
         role: "system".to_string(),
         content: system_prompt(companion),
+        images: None,
     }];
     for message in history.iter().rev().take(HISTORY_TURNS).rev() {
         if message.content.trim().is_empty() {
@@ -300,6 +301,7 @@ async fn run_turn(
         messages.push(ollama::ChatMessage {
             role: role.to_string(),
             content: message.content.clone(),
+            images: None,
         });
     }
 

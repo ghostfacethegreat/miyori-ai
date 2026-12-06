@@ -77,6 +77,17 @@ pub async fn resolve_backend(
         });
     }
 
+    // Anything that is neither a provider connection nor the local companion
+    // workspace is a legacy Goose workspace. Say so instead of silently
+    // answering through Ollama in a conversation the user thinks is elsewhere.
+    if !workspace.is_empty() && workspace != LOCAL_WORKSPACE {
+        return Err(
+            "This conversation belongs to the legacy desktop agent runtime, which the \
+             browser and CLI do not drive. Start a new on-device or provider chat instead."
+                .to_string(),
+        );
+    }
+
     let base_url = ollama::base_url();
     let runtime = ollama::probe(&base_url).await;
     if !runtime.available {
@@ -144,6 +155,7 @@ pub async fn build_messages(
     let mut messages = vec![ollama::ChatMessage {
         role: "system".to_string(),
         content: system_prompt(pool, agent_id).await?,
+        images: None,
     }];
     let history = db::list_messages(pool, session_id).await?;
     for message in history.iter().rev().take(HISTORY_TURNS).rev() {
@@ -158,9 +170,44 @@ pub async fn build_messages(
             }
             .to_string(),
             content: message.content.clone(),
+            images: None,
         });
     }
     Ok(messages)
+}
+
+/// Vision attachments arrive as data URLs from the browser. Validate shape
+/// and size here so every interface gets the same limits; providers still
+/// decide whether the chosen model accepts images at all.
+pub fn validate_image_data_urls(images: &[String]) -> Result<(), String> {
+    const MAX_IMAGES: usize = 4;
+    const MAX_DATA_CHARS: usize = 7_500_000;
+    if images.len() > MAX_IMAGES {
+        return Err(format!(
+            "Attach at most {MAX_IMAGES} images to one message."
+        ));
+    }
+    for image in images {
+        let Some(rest) = image.strip_prefix("data:image/") else {
+            return Err("Images must be sent as data URLs.".to_string());
+        };
+        let Some((mime, data)) = rest.split_once(";base64,") else {
+            return Err("Images must be base64-encoded data URLs.".to_string());
+        };
+        if !matches!(mime, "jpeg" | "png" | "webp" | "gif") {
+            return Err("Images must be JPEG, PNG, WebP or GIF.".to_string());
+        }
+        if data.is_empty() || data.len() > MAX_DATA_CHARS {
+            return Err("Each image must be between 1 byte and about 5 MB.".to_string());
+        }
+        if !data
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
+        {
+            return Err("Image data is not valid base64.".to_string());
+        }
+    }
+    Ok(())
 }
 
 pub async fn run_turn(
@@ -169,6 +216,7 @@ pub async fn run_turn(
     prompt: &str,
     agent_id: Option<&str>,
     requested_model: Option<&str>,
+    images: &[String],
     cancel_rx: &mut UnboundedReceiver<()>,
     mut on_token: impl FnMut(&str),
 ) -> Result<TurnOutcome, String> {
@@ -194,11 +242,19 @@ pub async fn run_turn(
     db::insert_message(pool, &db::new_id("message"), session_id, "user", prompt).await?;
     db::set_session_error(pool, session_id, None).await?;
 
-    let messages = build_messages(pool, session_id, agent_id)
+    let mut messages = build_messages(pool, session_id, agent_id)
         .await?
         .into_iter()
         .filter(|message| message.role != "system" || !message.content.trim().is_empty())
         .collect::<Vec<_>>();
+    if !images.is_empty()
+        && let Some(last_user) = messages
+            .iter_mut()
+            .rev()
+            .find(|message| message.role == "user")
+    {
+        last_user.images = Some(images.to_vec());
+    }
 
     let streamed = match &backend {
         Backend::Ollama { base_url, model } => {
@@ -277,6 +333,30 @@ fn parse_openai_line(line: &str) -> ProviderLine {
     }
 }
 
+/// OpenAI-compatible providers take multimodal content parts on the user
+/// message; text-only turns keep the plain string shape.
+fn openai_payload_messages(messages: &[ollama::ChatMessage]) -> Vec<serde_json::Value> {
+    messages
+        .iter()
+        .map(|message| match &message.images {
+            Some(images) if !images.is_empty() && message.role == "user" => {
+                let mut parts = vec![serde_json::json!({
+                    "type": "text",
+                    "text": message.content,
+                })];
+                for image in images {
+                    parts.push(serde_json::json!({
+                        "type": "image_url",
+                        "image_url": { "url": image },
+                    }));
+                }
+                serde_json::json!({ "role": message.role, "content": parts })
+            }
+            _ => serde_json::json!({ "role": message.role, "content": message.content }),
+        })
+        .collect()
+}
+
 async fn stream_openai_compatible(
     base_url: &str,
     api_key: &str,
@@ -293,7 +373,7 @@ async fn stream_openai_compatible(
 
     let body = serde_json::json!({
         "model": model,
-        "messages": messages,
+        "messages": openai_payload_messages(messages),
         "stream": true,
         "temperature": 0.8,
     });
@@ -393,5 +473,62 @@ mod tests {
             .await
             .expect_err("missing connection is an error");
         assert!(error.contains("no longer exists"));
+    }
+
+    #[tokio::test]
+    async fn legacy_workspaces_error_instead_of_falling_through_to_ollama() {
+        use sqlx::sqlite::SqlitePoolOptions;
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("db");
+        db::initialize(&pool).await.expect("migrations");
+        let error = resolve_backend(&pool, "/Users/me/project", None)
+            .await
+            .expect_err("legacy workspace is an error");
+        assert!(error.contains("legacy desktop agent runtime"), "{error}");
+    }
+
+    #[test]
+    fn image_validation_accepts_data_urls_and_rejects_junk() {
+        let good = "data:image/jpeg;base64,/9j/4AAQ".to_string();
+        assert!(validate_image_data_urls(&[good.clone()]).is_ok());
+        assert!(validate_image_data_urls(&[]).is_ok());
+        assert!(validate_image_data_urls(&["https://example.com/x.jpg".to_string()]).is_err());
+        assert!(validate_image_data_urls(&["data:text/html;base64,PGI+".to_string()]).is_err());
+        assert!(
+            validate_image_data_urls(&["data:image/jpeg;base64,not*base64".to_string()]).is_err()
+        );
+        assert!(validate_image_data_urls(&vec![good; 5]).is_err());
+    }
+
+    #[test]
+    fn vision_turns_shape_payloads_per_backend() {
+        let messages = vec![
+            ollama::ChatMessage {
+                role: "system".to_string(),
+                content: "be helpful".to_string(),
+                images: None,
+            },
+            ollama::ChatMessage {
+                role: "user".to_string(),
+                content: "what is this?".to_string(),
+                images: Some(vec!["data:image/png;base64,iVBORw0KGgo=".to_string()]),
+            },
+        ];
+
+        let openai = openai_payload_messages(&messages);
+        assert_eq!(openai[0]["content"], "be helpful");
+        assert_eq!(openai[1]["content"][0]["type"], "text");
+        assert_eq!(
+            openai[1]["content"][1]["image_url"]["url"],
+            "data:image/png;base64,iVBORw0KGgo="
+        );
+
+        let ollama = ollama::ollama_payload_messages(&messages);
+        assert_eq!(ollama[1]["content"], "what is this?");
+        assert_eq!(ollama[1]["images"][0], "iVBORw0KGgo=");
+        assert!(ollama[0].get("images").is_none());
     }
 }

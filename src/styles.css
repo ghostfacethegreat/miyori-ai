@@ -46,7 +46,20 @@ kbd { margin-left: auto; color: #8c8299; border: 1px solid rgba(220,205,248,.15)
 .nav-item.active { color: #e4d8fa; background: rgba(162,130,218,.13); box-shadow: inset 2px 0 #b89bfa; }
 .nav-item.active svg { color: #c5aaff; }
 .nav-item:disabled { opacity: .46; cursor: default; }
-.nav-indicator { display: none; }
+.nav-indicator { width: 6px; height: 6px; margin-left: auto; border-radius: 999px; background: #c9a7f5; flex: none; }
+.profile-row-button { width: 100%; border-left: 0; border-right: 0; border-bottom: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.profile-row-button:hover { color: #e8def9; }
+.statusbar-button { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.statusbar-button:hover { color: #ded0f5; }
+.mode-label { cursor: default; }
+.attached-images { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 2px 9px; }
+.attached-image { position: relative; display: block; width: 64px; height: 64px; border-radius: 9px; overflow: hidden; border: 1px solid rgba(204,185,237,.25); }
+.attached-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attached-image-remove { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; display: grid; place-items: center; border: 0; border-radius: 999px; background: rgba(10,8,16,.72); color: #f0e9f9; cursor: pointer; }
+.camera-dialog { width: min(620px, 100%); }
+.camera-video { width: 100%; border-radius: 12px; background: #000; display: block; }
+.help-list p { margin: 0 0 8px; }
+.help-list p:last-child { margin-bottom: 0; }
 .soon-label { margin-left: auto; color: #82788d; font: 8px var(--mono); letter-spacing: .6px; }
 .recent-label { margin-top: 31px; }
 .session-filter { width: 100%; height: 30px; margin: 0 0 8px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: rgba(28,23,39,.62); color: #d7cde2; font-size: 10px; outline: 0; }

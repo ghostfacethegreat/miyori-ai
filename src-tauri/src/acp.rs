@@ -2225,6 +2225,7 @@ async fn run_companion_chat_core(
     let mut messages = vec![ollama::ChatMessage {
         role: "system".to_string(),
         content: build_local_companion_system_prompt(companion),
+        images: None,
     }];
     for message in history.iter().rev().take(20).rev() {
         if message.content.trim().is_empty() {
@@ -2238,6 +2239,7 @@ async fn run_companion_chat_core(
         messages.push(ollama::ChatMessage {
             role: role.to_string(),
             content: message.content.clone(),
+            images: None,
         });
     }
 

@@ -5,6 +5,7 @@ import {
   isBrowser,
   listen,
   open,
+  pickFile,
   setServerToken,
 } from "./lib/bridge";
 import CompanionLibrary from "./components/CompanionLibrary";
@@ -23,6 +24,7 @@ import {
   AudioLines,
   Bot,
   Box,
+  Camera,
   ChevronDown,
   CircleHelp,
   Command,
@@ -33,7 +35,6 @@ import {
   KeyRound,
   Layers3,
   MessageCircle,
-  MoreHorizontal,
   Paperclip,
   Plus,
   Settings2,
@@ -88,6 +89,32 @@ import type {
 import { isLocalCompanionSession } from "./lib/types";
 import { isVrmAssetPath, type VrmExpressionPreset } from "./lib/vrm";
 
+type AttachedImage = { id: string; name: string; dataUrl: string };
+
+const MAX_ATTACHED_IMAGES = 4;
+
+/** Reads an image file as a bounded-size JPEG data URL for vision turns. */
+async function fileToImageDataUrl(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file).catch(() => null);
+  if (!bitmap) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error ?? new Error("Could not read the image."));
+      reader.readAsDataURL(file);
+    });
+  }
+  const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Image conversion is not available in this browser.");
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL("image/jpeg", 0.82);
+}
+
 export default function App() {
   const [goose, setGoose] = useState<GooseStatus | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
@@ -132,6 +159,12 @@ export default function App() {
   const [showTokenPrompt, setShowTokenPrompt] = useState(false);
   const [tokenDraft, setTokenDraft] = useState("");
   const [tokenPromptDismissed, setTokenPromptDismissed] = useState(false);
+  const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
+  const [showHelp, setShowHelp] = useState(false);
+  const [showCamera, setShowCamera] = useState(false);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
 
   // When the server runs with MIYORI_SERVER_TOKEN, API calls answer 401
   // until the browser has the token. Offer the prompt once per dismissal.
@@ -143,6 +176,44 @@ export default function App() {
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, [tokenPromptDismissed]);
+
+  // ⌘K / Ctrl+K focuses the composer (the hint on the New chat button).
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setShowStudio(null);
+        composerRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Camera preview for image capture; tracks stop whenever it closes.
+  useEffect(() => {
+    if (!showCamera) return;
+    let cancelled = false;
+    navigator.mediaDevices
+      .getUserMedia({ video: true })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        cameraStreamRef.current = stream;
+        if (videoRef.current) videoRef.current.srcObject = stream;
+      })
+      .catch(() => {
+        setNotice("Camera access was denied, so nothing was captured. You can still attach an image file.");
+        setShowCamera(false);
+      });
+    return () => {
+      cancelled = true;
+      cameraStreamRef.current?.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current = null;
+    };
+  }, [showCamera]);
 
   useEffect(() => {
     sessionsRef.current = sessions;
@@ -461,12 +532,55 @@ export default function App() {
       const speechId = crypto.randomUUID();
       activeSpeechIdRef.current = speechId;
       setSpeakingMessageId(message.id);
-      await invoke("speak_system_text", { speechId, text: message.content });
+      await invoke("speak_system_text", {
+        speechId,
+        text: message.content,
+        voiceId: activeCompanion?.voiceId ?? undefined,
+      });
     } catch (error) {
       activeSpeechIdRef.current = null;
       setSpeakingMessageId(null);
       setNotice("Could not start the built-in system voice: " + errorMessage(error));
     }
+  };
+
+  const addAttachedImage = (image: AttachedImage) => {
+    setAttachedImages((current) =>
+      current.length >= MAX_ATTACHED_IMAGES ? current : [...current, image],
+    );
+  };
+
+  const attachImage = async () => {
+    const file = await pickFile("image/*");
+    if (!file) return;
+    if (attachedImages.length >= MAX_ATTACHED_IMAGES) {
+      setNotice(`At most ${MAX_ATTACHED_IMAGES} images can be attached to one message.`);
+      return;
+    }
+    try {
+      const dataUrl = await fileToImageDataUrl(file);
+      addAttachedImage({ id: crypto.randomUUID(), name: file.name, dataUrl });
+    } catch {
+      setNotice("Could not read that image in this browser.");
+    }
+  };
+
+  const captureFromCamera = () => {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0) return;
+    const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    addAttachedImage({
+      id: crypto.randomUUID(),
+      name: "Camera photo",
+      dataUrl: canvas.toDataURL("image/jpeg", 0.82),
+    });
+    setShowCamera(false);
   };
 
   useEffect(() => {
@@ -603,8 +717,11 @@ export default function App() {
   };
 
   const send = async () => {
-    const prompt = draft.trim();
+    const prompt =
+      draft.trim() ||
+      (attachedImages.length > 0 ? "Please look at the attached image." : "");
     if (!prompt || runningIdRef.current || permissionRequest) return;
+    const images = attachedImages.map((image) => image.dataUrl);
 
     let session = sessionsRef.current.find((item) => item.sessionId === selectedIdRef.current) ?? null;
     if (!session) {
@@ -623,6 +740,10 @@ export default function App() {
 
     const local = isLocalCompanionSession(session);
     const direct = local || session.workspace.startsWith("provider://");
+    if (images.length > 0 && !direct) {
+      setNotice("Image attachments need an on-device or provider chat. Start a new chat to send them.");
+      return;
+    }
     if (!direct && !goose?.available) {
       setNotice(goose?.message ?? "Goose CLI was not found. Install Goose or set GOOSE_BINARY, then refresh.");
       return;
@@ -641,6 +762,7 @@ export default function App() {
       ]),
     );
     setDraft("");
+    setAttachedImages([]);
     setNotice(null);
     setCancelledAt((current) => {
       const next = { ...current };
@@ -664,7 +786,10 @@ export default function App() {
           sessionId: session.sessionId,
           prompt,
           agentId: selectedAgentId,
-          model: selectedModel,
+          // The local model picker only applies to on-device chats; a
+          // provider session must use its connection's model.
+          model: local ? selectedModel : null,
+          images,
         });
       } else {
         await invoke("run_prompt", {
@@ -730,7 +855,8 @@ export default function App() {
   const selectedSession = orderedSessions.find((item) => item.sessionId === selectedSessionId) ?? null;
   const localChatSelected = selectedSession ? isLocalCompanionSession(selectedSession) : false;
   const providerChatSelected = selectedSession?.workspace.startsWith("provider://") ?? false;
-  const localModelLabel = localRuntime?.recommendedModel?.split(":")[0] ?? "local model";
+  const localModelLabel =
+    (selectedModel ?? localRuntime?.recommendedModel)?.split(":")[0] ?? "local model";
   /** True when the composer will talk to the on-device model, whether or not a session exists yet. */
   const onDeviceChat =
     localChatSelected ||
@@ -756,7 +882,6 @@ export default function App() {
         <div className="brand-lockup">
           <div className="brand-mark"><img src="/brand/miyori-badge.png" alt="" /></div>
           <div className="brand-copy"><strong>miyori</strong><span>YOUR AI COMPANION</span></div>
-          <button className="icon-button sidebar-more" aria-label="More options"><MoreHorizontal size={18} /></button>
         </div>
 
         <button className="new-chat-button" onClick={() => void (localRuntime?.available && !goose?.available ? createLocalSession() : createSession())} disabled={loadingSessions}>
@@ -765,7 +890,7 @@ export default function App() {
 
         <div className="nav-section-label">EXPLORE</div>
         <nav className="primary-nav" aria-label="Main navigation">
-          <button className="nav-item active"><MessageCircle size={17} /><span>Chat</span><span className="nav-indicator" /></button>
+          <button className="nav-item active" onClick={() => { setShowStudio(null); composerRef.current?.focus(); }}><MessageCircle size={17} /><span>Chat</span></button>
           <button className="nav-item" onClick={() => setShowStudio("agents")}><Bot size={17} /><span>Agents</span>{selectedAgentId && <span className="nav-indicator" />}</button>
           <button className="nav-item" onClick={() => setShowCompanionLibrary(true)}><WandSparkles size={17} /><span>Companions</span></button>
           <button className="nav-item" onClick={() => setShowVrmStudio(true)}><Box size={17} /><span>VRM Studio</span></button>
@@ -822,7 +947,7 @@ export default function App() {
             <p>{gooseReady ? goose?.message : localRuntime?.available ? localRuntime.message : goose?.message ?? "Looking for a local model"}</p>
           </div>
           <button className="nav-item settings-item" onClick={() => setShowAgentSettings(true)}><Settings2 size={17} /><span>Settings</span></button>
-          <div className="profile-row"><div className="profile-avatar"><img src="/brand/miyori-badge.png" alt="" /></div><div className="profile-meta"><strong>{activeCompanion?.name ?? "Miyori"}</strong><span>Your companion</span></div><ChevronDown size={15} className="muted-icon" /></div>
+          <button type="button" className="profile-row profile-row-button" onClick={() => setShowCompanionLibrary(true)} title="Open the companion library"><div className="profile-avatar"><img src="/brand/miyori-badge.png" alt="" /></div><div className="profile-meta"><strong>{activeCompanion?.name ?? "Miyori"}</strong><span>Your companion</span></div><ChevronDown size={15} className="muted-icon" /></button>
         </div>
       </aside>
 
@@ -841,8 +966,7 @@ export default function App() {
             >
               <Box size={17} />
             </button>
-            <button className="icon-button" aria-label="Help"><CircleHelp size={17} /></button>
-            <button className="icon-button" aria-label="More"><MoreHorizontal size={18} /></button>
+            <button className="icon-button" aria-label="Help and shortcuts" onClick={() => setShowHelp(true)}><CircleHelp size={17} /></button>
           </div>
         </header>
 
@@ -1001,7 +1125,25 @@ export default function App() {
               </button>
             </div>
             <div className="composer">
+              {attachedImages.length > 0 && (
+                <div className="attached-images" aria-label="Attached images">
+                  {attachedImages.map((image) => (
+                    <span className="attached-image" key={image.id}>
+                      <img src={image.dataUrl} alt={image.name} />
+                      <button
+                        type="button"
+                        className="attached-image-remove"
+                        aria-label={`Remove ${image.name}`}
+                        onClick={() => setAttachedImages((current) => current.filter((item) => item.id !== image.id))}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
               <textarea
+                ref={composerRef}
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={handleComposerKeyDown}
@@ -1016,7 +1158,8 @@ export default function App() {
               />
               <div className="composer-toolbar">
                 <div className="composer-tools">
-                  <button className="tool-button" disabled title="Attachments are coming soon"><Paperclip size={16} /></button>
+                  <button type="button" className="tool-button" onClick={() => void attachImage()} title="Attach an image for a vision-capable model" aria-label="Attach an image"><Paperclip size={16} /></button>
+                  <button type="button" className="tool-button" onClick={() => setShowCamera(true)} title="Take a photo with your camera" aria-label="Take a photo with your camera"><Camera size={16} /></button>
                   {onDeviceChat && localRuntime?.models.length ? (
                     <label className="model-picker">
                       <Cpu size={15} />
@@ -1034,11 +1177,10 @@ export default function App() {
                       <ChevronDown size={13} />
                     </label>
                   ) : (
-                    <button className="tool-button mode-button" disabled title="Agent modes are coming soon">
+                    <span className="tool-button mode-button mode-label" title="Where this chat runs">
                       {onDeviceChat ? <Cpu size={15} /> : <Sparkles size={15} />}
                       <span>{onDeviceChat ? `On-device · ${localModelLabel}` : goose?.mode === "remote" ? "Remote agent" : "Local Goose"}</span>
-                      <ChevronDown size={13} />
-                    </button>
+                    </span>
                   )}
                 </div>
                 <div className="composer-right">
@@ -1057,7 +1199,7 @@ export default function App() {
                   <button
                     className="send-button"
                     onClick={() => void (streaming ? stop() : send())}
-                    disabled={!streaming && (!draft.trim() || Boolean(permissionRequest))}
+                    disabled={!streaming && ((!draft.trim() && attachedImages.length === 0) || Boolean(permissionRequest))}
                     aria-label={streaming ? "Stop response" : "Send message"}
                   >
                     {streaming ? <Square size={13} fill="currentColor" /> : <ArrowUp size={18} />}
@@ -1078,7 +1220,7 @@ export default function App() {
           </div>
         </div>
 
-        <footer className="statusbar"><div><span className={`status-dot ${gooseReady || localRuntime?.available ? "online" : goose ? "offline" : ""}`} />{gooseReady ? (goose?.mode === "remote" ? "Remote agent connected" : "Local Goose connected") : localRuntime?.available ? `On-device companion · ${localModelLabel}` : "Companion resting"}<span className="status-divider">·</span>{runningSessionId ? "Talking…" : "Here with you"}</div><div><AudioLines size={13} /> {autoSpeak ? "Voice replies on" : "Built-in free voice"} <span className="status-divider">·</span><Command size={12} /> Shortcuts</div></footer>
+        <footer className="statusbar"><div><span className={`status-dot ${gooseReady || localRuntime?.available ? "online" : goose ? "offline" : ""}`} />{gooseReady ? (goose?.mode === "remote" ? "Remote agent connected" : "Local Goose connected") : localRuntime?.available ? `On-device companion · ${localModelLabel}` : "Companion resting"}<span className="status-divider">·</span>{runningSessionId ? "Talking…" : "Here with you"}</div><div><AudioLines size={13} /> {autoSpeak ? "Voice replies on" : "Built-in free voice"} <span className="status-divider">·</span><button type="button" className="statusbar-button" onClick={() => setShowHelp(true)}><Command size={12} /> Shortcuts</button></div></footer>
       </main>
 
       {showCompanionLibrary && (
@@ -1118,6 +1260,50 @@ export default function App() {
           onSaved={() => void refreshGoose()}
           onStartProviderChat={(connectionId) => void createProviderSession(connectionId)}
         />
+      )}
+
+      {showCamera && (
+        <div className="modal-backdrop">
+          <div className="permission-dialog camera-dialog" role="dialog" aria-modal="true" aria-labelledby="camera-title">
+            <div className="permission-header">
+              <div className="permission-badge"><Camera size={18} /></div>
+              <div>
+                <div className="permission-eyebrow">CAMERA</div>
+                <h2 id="camera-title">Take a photo to attach</h2>
+              </div>
+            </div>
+            <p className="permission-detail">The camera runs only while this dialog is open. Nothing is recorded or sent until you capture a photo and send your message.</p>
+            <video ref={videoRef} className="camera-video" autoPlay playsInline muted />
+            <div className="token-actions">
+              <button type="button" className="permission-secondary" onClick={() => setShowCamera(false)}>Cancel</button>
+              <button type="button" className="permission-option primary" onClick={captureFromCamera}>Capture photo</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showHelp && (
+        <div className="modal-backdrop">
+          <div className="permission-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title">
+            <div className="permission-header">
+              <div className="permission-badge"><CircleHelp size={18} /></div>
+              <div>
+                <div className="permission-eyebrow">HELP</div>
+                <h2 id="help-title">Talking with Miyori</h2>
+              </div>
+            </div>
+            <div className="permission-detail help-list">
+              <p><strong>Enter</strong> sends · <strong>Shift + Enter</strong> adds a new line.</p>
+              <p><strong>⌘K / Ctrl + K</strong> jumps to the message box from anywhere.</p>
+              <p>The paperclip attaches up to 4 images; the camera button takes a photo. Images go to the current model only when you send — pick a vision-capable model for photo questions. On-device chat uses models that accept images, if installed.</p>
+              <p>Spoken replies use your browser&apos;s built-in voice for free (each companion can name a preferred voice). An optional ElevenLabs key in Settings enables neural speech for the test-voice button.</p>
+              <p>Hide the companion with the box icon in the top bar when you want a plain chat.</p>
+            </div>
+            <div className="token-actions">
+              <button type="button" className="permission-option primary" onClick={() => setShowHelp(false)}>Done</button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showTokenPrompt && isBrowser && (
