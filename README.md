@@ -20,6 +20,12 @@
 
 ---
 
+<p align="center">
+  <img src="docs/assets/screenshot-chat.png" alt="The Miyori browser app: a companion conversation with the local model picker, session list and companion stage." width="88%">
+</p>
+
+<p align="center"><sub>The browser application, captured from the running build. The mobile layout is in <a href="docs/assets/screenshot-mobile.png">docs/assets/screenshot-mobile.png</a>.</sub></p>
+
 ## What is Miyori?
 
 Miyori is a companion-first AI workspace. You can shape a companion's identity and personality, give it skills and memory, import a VRM avatar, and talk to it from a browser or your terminal. One SQLite database backs both interfaces, so a conversation started in the terminal appears in the browser and vice versa.
@@ -122,6 +128,7 @@ miyori skills ...           list, enable and disable skills
 miyori memory ...           inspect and edit memory
 miyori config show          settings
 miyori auth status          which provider credentials exist
+miyori export [file]        back up your data as JSON (secrets excluded)
 miyori sessions             saved conversations
 miyori models               local models
 miyori doctor               installation diagnostics

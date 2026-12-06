@@ -17,6 +17,12 @@ All notable changes to Miyori are documented here. The format follows
 - Provider-backed chat through OpenAI-compatible endpoints (OpenRouter and
   custom base URLs) alongside local Ollama chat.
 - Agents, scoped memory and a prompt-only built-in skill registry.
+- Agent editing, skill assignment, and agent-specific model preferences.
+- Local model selection in the composer.
+- Portable data export from the CLI (`miyori export`) and the browser
+  (`GET /api/export`), excluding API keys.
+- Optional neural speech through a server-side ElevenLabs proxy using the
+  user's own key; the browser's built-in voice remains the free default.
 - VRM avatar upload, validation, assignment and browser rendering.
 - Responsive browser layouts, an installation website, an installer script,
   and release/deployment workflows.

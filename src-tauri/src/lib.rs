@@ -10,6 +10,7 @@ pub mod cli;
 pub mod companions;
 pub mod config;
 pub mod db;
+pub mod export;
 pub mod memory;
 pub mod ollama;
 pub mod providers;

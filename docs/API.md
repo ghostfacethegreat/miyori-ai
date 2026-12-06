@@ -21,6 +21,7 @@ Secrets are never returned by any endpoint.
 |---|---|---|
 | GET | `/api/health` | Name, version, status, uptime |
 | GET | `/api/config` | Paths, counts and interface list (no secrets) |
+| GET | `/api/export` | Portable JSON snapshot of user data (no secrets) |
 | GET | `/api/events` | Server-sent events for live chat |
 | GET | `/api/settings` | All non-secret settings |
 | GET | `/api/settings/{key}` | One setting |

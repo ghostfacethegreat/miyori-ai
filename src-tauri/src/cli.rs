@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use sqlx::{FromRow, SqlitePool};
 
-use crate::{agents, config, db, memory, ollama, providers, secrets, skills, web};
+use crate::{agents, config, db, export, memory, ollama, providers, secrets, skills, web};
 
 const ACTIVE_COMPANION_PROFILE_KEY: &str = "companion.active-profile";
 const DEFAULT_MODEL: &str = "llama3.2:3b";
@@ -62,6 +62,7 @@ pub async fn run() -> Result<(), String> {
         "memory" => memory_command(&pool, &options).await,
         "config" => config_command(&pool, &options).await,
         "auth" => auth_command(&options).await,
+        "export" => export_command(&pool, &options).await,
         "doctor" => doctor_command(&pool, &options, &base_url).await,
         "version" => {
             println!("miyori {}", env!("CARGO_PKG_VERSION"));
@@ -1346,6 +1347,44 @@ async fn auth_command(options: &Options) -> Result<(), String> {
     }
 }
 
+async fn export_command(pool: &SqlitePool, options: &Options) -> Result<(), String> {
+    let snapshot = export::snapshot(pool).await?;
+    let text = serde_json::to_string_pretty(&snapshot)
+        .map_err(|error| format!("Could not serialize the export: {error}"))?;
+    match options.args.first() {
+        Some(path) => {
+            if let Some(parent) = std::path::Path::new(path).parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    format!(
+                        "Could not create the export folder {}: {error}",
+                        parent.display()
+                    )
+                })?;
+            }
+            std::fs::write(path, text)
+                .map_err(|error| format!("Could not write the export to {path}: {error}"))?;
+            println!(
+                "{}Exported companions, agents, memory, settings and conversations to {}.{}",
+                paint("38;5;150", ""),
+                path,
+                reset()
+            );
+            println!(
+                "{}API keys are not included. Back them up separately if you need them.{}",
+                dim(),
+                reset()
+            );
+            Ok(())
+        }
+        None => {
+            println!("{text}");
+            Ok(())
+        }
+    }
+}
+
 // ── Diagnostics ────────────────────────────────────────────────────────────
 
 fn check(label: &str, ok: bool, detail: &str) {
@@ -1780,6 +1819,7 @@ fn print_help() {
   auth [status]           Show which provider credentials exist
   auth set <name> [value]  Save a credential (reads stdin when value is omitted)
   auth delete <name>      Remove a credential
+  export [file]           Export your data as JSON (secrets excluded)
   sessions                List saved sessions (shared with the browser app)
   history [id|last]       Print a transcript
   models                  List local Ollama models

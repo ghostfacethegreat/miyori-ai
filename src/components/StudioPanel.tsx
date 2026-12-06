@@ -56,13 +56,22 @@ export default function StudioPanel({
   const [instructions, setInstructions] = useState("");
   const [memoryScope, setMemoryScope] = useState("global");
   const [memoryText, setMemoryText] = useState("");
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     setError(null);
     try {
-      if (tab === "agents") setAgents(await invoke<Agent[]>("list_agents"));
+      if (tab === "agents") {
+        const [agentRows, skillRows] = await Promise.all([
+          invoke<Agent[]>("list_agents"),
+          invoke<Skill[]>("list_skills"),
+        ]);
+        setAgents(agentRows);
+        setSkills(skillRows);
+      }
       if (tab === "skills") setSkills(await invoke<Skill[]>("list_skills"));
       if (tab === "memory") setMemories(await invoke<MemoryEntry[]>("list_memory", {}));
     } catch (reason) {
@@ -74,7 +83,15 @@ export default function StudioPanel({
     void reload();
   }, [reload]);
 
-  const createAgent = async () => {
+  const resetAgentForm = () => {
+    setName("");
+    setDescription("");
+    setInstructions("");
+    setSelectedSkills([]);
+    setEditingId(null);
+  };
+
+  const saveAgent = async () => {
     if (!name.trim()) {
       setError("Give the agent a name.");
       return;
@@ -82,20 +99,38 @@ export default function StudioPanel({
     setBusy(true);
     setError(null);
     try {
-      await invoke("create_agent", {
+      const payload = {
         name,
         description,
         systemPrompt: instructions,
-      });
-      setName("");
-      setDescription("");
-      setInstructions("");
+        skills: selectedSkills.join(","),
+      };
+      if (editingId) {
+        await invoke("update_agent", { id: editingId, ...payload });
+      } else {
+        await invoke("create_agent", payload);
+      }
+      resetAgentForm();
       await reload();
     } catch (reason) {
       setError(messageOf(reason));
     } finally {
       setBusy(false);
     }
+  };
+
+  const editAgent = (agent: Agent) => {
+    setEditingId(agent.id);
+    setName(agent.name);
+    setDescription(agent.description);
+    setInstructions(agent.systemPrompt);
+    setSelectedSkills(agent.skills.split(",").map((value) => value.trim()).filter(Boolean));
+  };
+
+  const toggleAgentSkill = (id: string) => {
+    setSelectedSkills((current) =>
+      current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
+    );
   };
 
   const deleteAgent = async (id: string) => {
@@ -130,6 +165,26 @@ export default function StudioPanel({
       await invoke("create_memory", { scope: memoryScope.trim() || "global", content: memoryText });
       setMemoryText("");
       await reload();
+    } catch (reason) {
+      setError(messageOf(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const exportData = async () => {
+    setBusy(true);
+    try {
+      const snapshot = await invoke<unknown>("export_data");
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `miyori-export-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
     } catch (reason) {
       setError(messageOf(reason));
     } finally {
@@ -188,9 +243,28 @@ export default function StudioPanel({
                   placeholder="Instructions this agent adds to the conversation"
                   rows={3}
                 />
-                <button className="companion-primary-button" onClick={() => void createAgent()} disabled={busy}>
-                  Create agent
-                </button>
+                <div className="studio-skill-chips" aria-label="Agent skills">
+                  {skills.map((skill) => (
+                    <button
+                      key={skill.id}
+                      type="button"
+                      className={selectedSkills.includes(skill.id) ? "active" : ""}
+                      onClick={() => toggleAgentSkill(skill.id)}
+                    >
+                      {skill.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="studio-form-actions">
+                  <button className="companion-primary-button" onClick={() => void saveAgent()} disabled={busy}>
+                    {editingId ? "Save changes" : "Create agent"}
+                  </button>
+                  {editingId && (
+                    <button className="companion-secondary-button" onClick={resetAgentForm} disabled={busy}>
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="studio-list">
                 {agents.length === 0 && <p className="provider-empty">No agents yet.</p>}
@@ -206,6 +280,9 @@ export default function StudioPanel({
                         onClick={() => onUseAgent(activeAgentId === agent.id ? null : agent)}
                       >
                         {activeAgentId === agent.id ? "In use" : "Use"}
+                      </button>
+                      <button className="companion-secondary-button" onClick={() => editAgent(agent)}>
+                        Edit
                       </button>
                       <button className="icon-button tiny" onClick={() => void deleteAgent(agent.id)} aria-label={`Delete ${agent.name}`}>
                         <Trash2 size={14} />
@@ -264,6 +341,13 @@ export default function StudioPanel({
             </>
           )}
         </div>
+
+        <footer className="studio-footer">
+          <span>API keys are never included in exports.</span>
+          <button className="companion-secondary-button" onClick={() => void exportData()} disabled={busy}>
+            Export my data
+          </button>
+        </footer>
       </section>
     </div>
   );

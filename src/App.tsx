@@ -108,6 +108,7 @@ export default function App() {
   const [showCompanionStage, setShowCompanionStage] = useState(true);
   const [localRuntime, setLocalRuntime] = useState<LocalRuntimeStatus | null>(null);
   const [startingLocal, setStartingLocal] = useState(false);
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [autoSpeak, setAutoSpeak] = useState(false);
   const [finishedSessionId, setFinishedSessionId] = useState<string | null>(null);
   const activeSpeechIdRef = useRef<string | null>(null);
@@ -136,6 +137,19 @@ export default function App() {
   useEffect(() => {
     autoSpeakRef.current = autoSpeak;
   }, [autoSpeak]);
+
+  useEffect(() => {
+    const models = localRuntime?.models ?? [];
+    if (models.length === 0) {
+      setSelectedModel(null);
+      return;
+    }
+    setSelectedModel((current) =>
+      current && models.some((model) => model.name === current)
+        ? current
+        : localRuntime?.recommendedModel ?? models[0]?.name ?? null,
+    );
+  }, [localRuntime]);
 
   useEffect(() => {
     writeStageBackground(stageBackground);
@@ -628,6 +642,7 @@ export default function App() {
           sessionId: session.sessionId,
           prompt,
           agentId: selectedAgentId,
+          model: selectedModel,
         });
       } else {
         await invoke("run_prompt", {
@@ -980,11 +995,29 @@ export default function App() {
               <div className="composer-toolbar">
                 <div className="composer-tools">
                   <button className="tool-button" disabled title="Attachments are coming soon"><Paperclip size={16} /></button>
-                  <button className="tool-button mode-button" disabled title="Agent modes are coming soon">
-                    {onDeviceChat ? <Cpu size={15} /> : <Sparkles size={15} />}
-                    <span>{onDeviceChat ? `On-device · ${localModelLabel}` : goose?.mode === "remote" ? "Remote agent" : "Local Goose"}</span>
-                    <ChevronDown size={13} />
-                  </button>
+                  {onDeviceChat && localRuntime?.models.length ? (
+                    <label className="model-picker">
+                      <Cpu size={15} />
+                      <select
+                        value={selectedModel ?? ""}
+                        onChange={(event) => setSelectedModel(event.target.value)}
+                        aria-label="Local model"
+                      >
+                        {localRuntime.models.map((model) => (
+                          <option key={model.name} value={model.name}>
+                            {model.name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown size={13} />
+                    </label>
+                  ) : (
+                    <button className="tool-button mode-button" disabled title="Agent modes are coming soon">
+                      {onDeviceChat ? <Cpu size={15} /> : <Sparkles size={15} />}
+                      <span>{onDeviceChat ? `On-device · ${localModelLabel}` : goose?.mode === "remote" ? "Remote agent" : "Local Goose"}</span>
+                      <ChevronDown size={13} />
+                    </button>
+                  )}
                 </div>
                 <div className="composer-right">
                   <button

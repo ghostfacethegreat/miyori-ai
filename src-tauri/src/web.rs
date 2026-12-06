@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use axum::{
     Json, Router,
-    extract::{Multipart, Path, Query, State},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{
@@ -37,6 +37,9 @@ use tower_http::{
 
 use crate::{agents, chat, companions, config, db, memory, ollama, providers, secrets, skills};
 
+// Avatar uploads: the handler rejects bodies over this size. The routes must
+// also raise axum's 2 MB default body limit (see the route definitions), or
+// the multipart parser rejects real avatars before the handler ever runs.
 const AVATAR_LIMIT: usize = 25 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
@@ -133,6 +136,7 @@ pub fn app(state: WebState, dist: PathBuf) -> Router {
         .route("/health", get(health))
         .route("/events", get(events))
         .route("/config", get(read_config))
+        .route("/export", get(export_data))
         .route("/settings", get(list_settings))
         .route("/settings/{key}", get(get_setting).put(put_setting))
         .route("/runtime/local", get(local_runtime))
@@ -162,9 +166,14 @@ pub fn app(state: WebState, dist: PathBuf) -> Router {
         )
         .route(
             "/companions/{id}/avatar",
-            post(upload_avatar).put(assign_avatar),
+            post(upload_avatar)
+                .layer(DefaultBodyLimit::max(AVATAR_LIMIT + 1024 * 1024))
+                .put(assign_avatar),
         )
-        .route("/avatars", post(upload_avatar_file))
+        .route(
+            "/avatars",
+            post(upload_avatar_file).layer(DefaultBodyLimit::max(AVATAR_LIMIT + 1024 * 1024)),
+        )
         .route("/providers/catalog", get(provider_catalog))
         .route(
             "/providers/connections",
@@ -188,6 +197,7 @@ pub fn app(state: WebState, dist: PathBuf) -> Router {
             "/voice/settings",
             get(voice_settings).post(save_voice_settings),
         )
+        .route("/voice/speak", post(synthesize_voice))
         .route("/vrm/settings", get(vrm_settings).post(save_vrm_settings))
         .with_state(state.clone());
 
@@ -330,6 +340,11 @@ async fn read_config(State(state): State<WebState>) -> ApiResult<Json<Value>> {
         "providerConnections": connections,
         "interfaces": ["browser", "cli"],
     })))
+}
+
+/// Downloads a portable snapshot. It never contains provider secrets.
+async fn export_data(State(state): State<WebState>) -> ApiResult<Json<Value>> {
+    Ok(Json(crate::export::snapshot(&state.pool).await?))
 }
 
 async fn list_settings(State(state): State<WebState>) -> ApiResult<Json<Value>> {
@@ -1104,6 +1119,68 @@ async fn save_voice_settings(
     voice_settings(State(state)).await
 }
 
+#[derive(Deserialize)]
+struct SpeakInput {
+    text: String,
+}
+
+/// Proxies a user-triggered neural speech request with the user's own key.
+/// The key never reaches the browser, and no request is made without a key.
+async fn synthesize_voice(
+    State(state): State<WebState>,
+    Json(input): Json<SpeakInput>,
+) -> ApiResult<Response> {
+    let text = input.text.trim();
+    if text.is_empty() {
+        return Err(ApiError::bad("Nothing to speak."));
+    }
+    if text.chars().count() > 2000 {
+        return Err(ApiError::bad(
+            "Speech text must be 2000 characters or fewer.",
+        ));
+    }
+    let key = secrets::get("miyori.elevenlabs.api-key")?.ok_or_else(|| {
+        ApiError::unavailable(
+            "Neural voice is optional and no ElevenLabs key is configured. The browser's built-in voice still works for free.",
+        )
+    })?;
+    let voice_id = db::get_setting(&state.pool, "voice.voice-id")
+        .await?
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| ApiError::bad("Save an ElevenLabs voice ID first."))?;
+    let model_id = db::get_setting(&state.pool, "voice.model-id")
+        .await?
+        .unwrap_or_else(|| "eleven_v4_turbo".to_string());
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|error| ApiError::bad(format!("Could not prepare the speech request: {error}")))?;
+    let response = client
+        .post(format!(
+            "https://api.elevenlabs.io/v1/text-to-speech/{}",
+            voice_id.trim()
+        ))
+        .header("xi-api-key", key)
+        .header("accept", "audio/mpeg")
+        .json(&json!({ "text": text, "model_id": model_id }))
+        .send()
+        .await
+        .map_err(|error| ApiError::bad(format!("Could not reach the voice provider: {error}")))?;
+
+    if !response.status().is_success() {
+        let status = response.status();
+        return Err(ApiError::bad(format!(
+            "The voice provider rejected the request (HTTP {status}). Check your key, voice ID and credits."
+        )));
+    }
+    let audio = response
+        .bytes()
+        .await
+        .map_err(|error| ApiError::bad(format!("Could not read the voice audio: {error}")))?;
+    Ok(([(axum::http::header::CONTENT_TYPE, "audio/mpeg")], audio).into_response())
+}
+
 async fn vrm_settings() -> Json<Value> {
     Json(json!({ "hasKey": secrets::has("miyori.riggle.api-key") }))
 }
@@ -1331,5 +1408,71 @@ mod tests {
             .expect("request");
         let response = app.oneshot(request).await.expect("response");
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn avatar_upload_accepts_files_larger_than_the_default_body_limit() {
+        // Axum's default request body limit is 2 MB, but real VRM avatars are
+        // usually larger; the upload routes raise it to AVATAR_LIMIT. This
+        // regression test uploads a 3 MB payload both with an invalid glTF
+        // header (rejected by handler validation, nothing written) and with a
+        // valid header (accepted; the written file is removed afterwards).
+        let (app, _pool) = test_app().await;
+        let boundary = "miyori-test-boundary";
+        let upload = |payload: Vec<u8>| {
+            let mut body = Vec::new();
+            body.extend_from_slice(
+                format!(
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; \
+                     filename=\"test.vrm\"\r\nContent-Type: model/gltf-binary\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            body.extend_from_slice(&payload);
+            body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+            body
+        };
+        let post_avatar = |app: &Router, payload: Vec<u8>| {
+            let app = app.clone();
+            async move {
+                let request = Request::builder()
+                    .method("POST")
+                    .uri("/api/avatars")
+                    .header(
+                        "content-type",
+                        format!("multipart/form-data; boundary={boundary}"),
+                    )
+                    .body(Body::from(upload(payload)))
+                    .expect("request");
+                let response = app.oneshot(request).await.expect("response");
+                let status = response.status();
+                let bytes = response
+                    .into_body()
+                    .collect()
+                    .await
+                    .expect("body")
+                    .to_bytes();
+                let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                (status, value)
+            }
+        };
+
+        let oversized = 3 * 1024 * 1024;
+        let (status, body) = post_avatar(&app, vec![0u8; oversized]).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let error = body["error"].as_str().unwrap_or("");
+        assert!(
+            error.contains("glTF header"),
+            "expected handler validation, got: {error}"
+        );
+
+        let mut valid = vec![0u8; oversized];
+        valid[0..4].copy_from_slice(b"glTF");
+        valid[4..8].copy_from_slice(&2u32.to_le_bytes());
+        let (status, body) = post_avatar(&app, valid).await;
+        assert_eq!(status, StatusCode::OK, "body: {body}");
+        let saved = body["path"].as_str().expect("saved avatar path");
+        assert!(saved.ends_with(".vrm"), "unexpected path: {saved}");
+        let _ = tokio::fs::remove_file(saved).await;
     }
 }

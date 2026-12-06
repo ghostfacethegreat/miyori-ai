@@ -2081,3 +2081,55 @@ h1 em { color: #ffb3d1; text-shadow: 0 0 26px rgba(255, 140, 195, .25); }
   .message-avatar { width: 26px; height: 26px; flex-basis: 26px; }
   .studio-row { align-items: flex-start; flex-direction: column; }
 }
+
+/* Local model picker in the composer */
+.model-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid rgba(188, 165, 223, .12);
+  border-radius: 7px;
+  color: #b09ab8;
+  font-size: 9px;
+}
+.model-picker select {
+  max-width: 180px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #d8cce8;
+  font: inherit;
+  appearance: none;
+  cursor: pointer;
+}
+.model-picker select option { background: #1b1728; color: #e8def9; }
+
+.studio-form-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.studio-skill-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.studio-skill-chips button {
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.studio-skill-chips button:hover { color: #e8def9; border-color: rgba(195, 168, 255, .3); }
+.studio-skill-chips button.active {
+  color: #eadcff;
+  background: rgba(162, 130, 218, .16);
+  border-color: rgba(195, 168, 255, .34);
+}
+
+.studio-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 24px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+}

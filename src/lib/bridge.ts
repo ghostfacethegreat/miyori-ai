@@ -152,6 +152,11 @@ export async function invoke<T = unknown>(command: string, args?: Args): Promise
       return request<T>("/agents");
     case "create_agent":
       return request<T>("/agents", { method: "POST", body: jsonBody(args) });
+    case "update_agent":
+      return request<T>(`/agents/${encodeURIComponent(String(args?.id ?? ""))}`, {
+        method: "PUT",
+        body: jsonBody(args),
+      });
     case "delete_agent":
       return request<T>(`/agents/${encodeURIComponent(String(args?.id ?? ""))}`, {
         method: "DELETE",
@@ -163,6 +168,8 @@ export async function invoke<T = unknown>(command: string, args?: Args): Promise
         method: "PUT",
         body: jsonBody({ enabled: args?.enabled }),
       });
+    case "export_data":
+      return request<T>("/export");
     case "list_memory":
       return request<T>(
         `/memory${typeof args?.scope === "string" && args.scope ? `?scope=${encodeURIComponent(args.scope)}` : ""}`,
@@ -230,10 +237,26 @@ export async function invoke<T = unknown>(command: string, args?: Args): Promise
     case "stop_system_speech":
       if ("speechSynthesis" in window) window.speechSynthesis.cancel();
       return null as T;
-    case "synthesize_voice":
-      throw new Error(
-        "Neural voice synthesis is not available in the browser build yet. The browser speaks replies with its built-in voice.",
-      );
+    case "synthesize_voice": {
+      const response = await fetch(`${API}/voice/speak`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: jsonBody({ text: args?.text }),
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        let message = `The Miyori server answered with HTTP ${response.status}.`;
+        try {
+          const parsed = JSON.parse(text) as { error?: string };
+          if (parsed.error) message = parsed.error;
+        } catch {
+          if (text.trim()) message = text.trim();
+        }
+        throw new Error(message);
+      }
+      const buffer = await response.arrayBuffer();
+      return Array.from(new Uint8Array(buffer)) as T;
+    }
 
     // VRM
     case "get_vrm_settings":

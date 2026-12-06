@@ -176,7 +176,16 @@ pub async fn run_turn(
         .await?
         .ok_or_else(|| "That conversation no longer exists.".to_string())?;
 
-    let backend = resolve_backend(pool, &session.workspace, requested_model).await?;
+    // A selected agent can carry its own model preference; an explicit request
+    // from the interface always wins.
+    let mut model = requested_model.map(str::to_string);
+    if model.is_none()
+        && let Some(agent_id) = agent_id
+        && let Some(agent) = agents::get(pool, agent_id).await?
+    {
+        model = agent.model;
+    }
+    let backend = resolve_backend(pool, &session.workspace, model.as_deref()).await?;
 
     db::insert_message(pool, &db::new_id("message"), session_id, "user", prompt).await?;
     db::set_session_error(pool, session_id, None).await?;

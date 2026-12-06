@@ -18,6 +18,7 @@ in [docs/ROADMAP.md](docs/ROADMAP.md).
 - Hosted-account and cross-device sync design (requires real infrastructure and
   a security review before any code ships).
 - End-to-end browser tests in CI.
+- A complete light theme; the current visual system is dark-first.
 - Signed release artifacts for macOS, Linux and Windows once each platform is
   actually tested.
 

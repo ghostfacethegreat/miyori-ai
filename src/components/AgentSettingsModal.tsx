@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { invoke } from "../lib/bridge";
+import { invoke, isBrowser } from "../lib/bridge";
 import { Activity, Cloud, KeyRound, Laptop, Save, Volume2, X } from "lucide-react";
 import ProviderPanel from "./ProviderPanel";
 
@@ -202,6 +202,12 @@ export default function AgentSettingsModal({
           <div className="companion-empty">Loading secure runtime settings…</div>
         ) : (
           <>
+            {isBrowser ? (
+              <div className="agent-settings-notice" role="status">
+                Remote Goose/ACP is not available in the browser build yet. Chat uses
+                local Ollama or a model provider configured below.
+              </div>
+            ) : (
             <form className="agent-settings-form" onSubmit={(event) => void saveRemote(event)}>
               <div className="agent-runtime-choice">
                 <div className={settings.mode === "remote" ? "runtime-choice active" : "runtime-choice"}>
@@ -271,6 +277,7 @@ export default function AgentSettingsModal({
                 </button>
               </div>
             </form>
+            )}
             <ProviderPanel
               onChanged={onSaved}
               onStartChat={(connection) => onStartProviderChat?.(connection.id)}
@@ -288,7 +295,7 @@ export default function AgentSettingsModal({
               {voiceNotice && <div className="agent-settings-notice" role="status">{voiceNotice}</div>}
               <form className="agent-settings-form voice-form" onSubmit={(event) => void saveVoice(event)}>
                 <label className="agent-settings-field">
-                  <span>Optional ElevenLabs API key <b>{voiceSettings.hasApiKey ? "Saved in OS keyring" : "Not required"}</b></span>
+                  <span>Optional ElevenLabs API key <b>{voiceSettings.hasApiKey ? (isBrowser ? "Saved on the Miyori server" : "Saved in OS keyring") : "Not required"}</b></span>
                   <div className="agent-secret-input">
                     <KeyRound size={15} />
                     <input
@@ -336,7 +343,11 @@ export default function AgentSettingsModal({
               </form>
               <p className="voice-cost-note">Free by default: reply speech uses the built-in macOS system voice and sends no text to a cloud speech provider. The ElevenLabs test below is optional, uses your own provider credits, sends its sample text to ElevenLabs, and follows that account's data-retention policy. Miyori never buys credits or locks the free voice behind a paid plan.</p>
             </section>
-            <p className="agent-settings-footnote">Miyori does not host an agent server yet. Connect to a Goose server you control or a hosted provider. Requests, files, and tools run on that server under its security policy. Changing servers resets remote session links; transcripts remain on this device. Restart Miyori after changing the runtime.</p>
+            <p className="agent-settings-footnote">
+              {isBrowser
+                ? "This browser build keeps conversations, companions, agents and memory in Miyori's local database. Model provider keys stay on the Miyori server and are never sent to the browser."
+                : "Miyori does not host an agent server yet. Connect to a Goose server you control or a hosted provider. Requests, files, and tools run on that server under its security policy. Changing servers resets remote session links; transcripts remain on this device. Restart Miyori after changing the runtime."}
+            </p>
           </>
         )}
       </section>
