@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/bridge";
 import { Activity, Cloud, KeyRound, Laptop, Save, Volume2, X } from "lucide-react";
 import ProviderPanel from "./ProviderPanel";
 
@@ -20,9 +20,11 @@ type AgentSettings = {
 export default function AgentSettingsModal({
   onClose,
   onSaved,
+  onStartProviderChat,
 }: {
   onClose: () => void;
   onSaved: () => void;
+  onStartProviderChat?: (connectionId: string) => void;
 }) {
   const [settings, setSettings] = useState<AgentSettings>({
     mode: "remote",
@@ -269,7 +271,10 @@ export default function AgentSettingsModal({
                 </button>
               </div>
             </form>
-            <ProviderPanel onChanged={onSaved} />
+            <ProviderPanel
+              onChanged={onSaved}
+              onStartChat={(connection) => onStartProviderChat?.(connection.id)}
+            />
             <section className="voice-settings-panel" aria-labelledby="voice-settings-title">
               <div className="voice-settings-heading">
                 <div>

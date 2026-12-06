@@ -1,9 +1,32 @@
 [package]
 name = "miyori"
-version = "0.1.0"
-description = "Miyori AI desktop companion"
+version = "0.2.0"
+description = "Miyori AI — browser and terminal companion platform"
 authors = ["Miyori contributors"]
 edition = "2024"
+default-run = "miyori"
+
+[features]
+default = []
+# The legacy desktop shell. It is no longer part of the product direction and
+# is only built on request while its remaining ACP functionality is migrated
+# to the shared web/CLI services.
+desktop = [
+  "dep:agent-client-protocol",
+  "dep:agent-client-protocol-http",
+  "dep:tauri",
+  "dep:tauri-plugin-dialog",
+  "dep:tauri-plugin-keyring-store",
+]
+
+[[bin]]
+name = "miyori"
+path = "src/cli_main.rs"
+
+[[bin]]
+name = "miyori-desktop"
+path = "src/main.rs"
+required-features = ["desktop"]
 
 [lib]
 name = "miyori_lib"
@@ -13,13 +36,21 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-agent-client-protocol = { version = "5.6.1", features = ["process"] }
-agent-client-protocol-http = { version = "5.6.1", features = ["client"] }
+agent-client-protocol = { version = "5.6.1", features = ["process"], optional = true }
+agent-client-protocol-http = { version = "5.6.1", features = ["client"], optional = true }
+axum = { version = "0.8", features = ["multipart"] }
+futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "rustls", "stream"] }
 sqlx = { version = "0.9", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite"] }
-tauri = { version = "2", features = ["protocol-asset"] }
-tauri-plugin-dialog = "2"
-tauri-plugin-keyring-store = { version = "0.3.2", default-features = false }
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tauri = { version = "2", features = ["protocol-asset"], optional = true }
+tauri-plugin-dialog = { version = "2", optional = true }
+tauri-plugin-keyring-store = { version = "0.3.2", default-features = false, optional = true }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

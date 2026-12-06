@@ -1,7 +1,7 @@
 {
   "name": "miyori-ai",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "packageManager": "pnpm@10.0.0",
   "engines": {
@@ -11,15 +11,17 @@
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "tauri": "tauri",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "pnpm test && pnpm build"
+    "check": "pnpm test && pnpm build",
+    "serve": "cargo run --manifest-path src-tauri/Cargo.toml --bin miyori -- serve",
+    "start": "cargo run --manifest-path src-tauri/Cargo.toml --bin miyori -- start",
+    "cli": "cargo run --manifest-path src-tauri/Cargo.toml --bin miyori --",
+    "rust:test": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "desktop": "tauri dev"
   },
   "dependencies": {
     "@pixiv/three-vrm": "3.6.1",
-    "@tauri-apps/api": "^2.0.0",
-    "@tauri-apps/plugin-dialog": "^2.0.0",
     "lucide-react": "^0.500.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

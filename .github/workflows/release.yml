@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  macos-arm64:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build the CLI and browser server
+        run: cargo build --manifest-path src-tauri/Cargo.toml --release --bin miyori
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Build the browser app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Package
+        run: |
+          set -eu
+          TAG="${GITHUB_REF_NAME:-dev}"
+          NAME="miyori-${TAG}-aarch64-apple-darwin"
+          mkdir -p "release/${NAME}/bin"
+          cp src-tauri/target/release/miyori "release/${NAME}/bin/miyori"
+          cp -R dist "release/${NAME}/dist"
+          cp README.md LICENSE "release/${NAME}/"
+          tar -C release -czf "release/${NAME}.tar.gz" "${NAME}"
+          shasum -a 256 "release/${NAME}.tar.gz" > "release/${NAME}.tar.gz.sha256"
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.tar.gz
+            release/*.sha256
+          generate_release_notes: true
+          draft: false

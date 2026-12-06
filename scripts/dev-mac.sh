@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Start the Miyori browser application in development.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -17,20 +18,10 @@ require_command() {
 require_command node "Install Node.js 22 or later: https://nodejs.org/"
 require_command pnpm "Enable/install pnpm 10: https://pnpm.io/installation"
 require_command cargo "Install the Rust stable toolchain: https://rustup.rs/"
-require_command xcode-select "Install Xcode Command Line Tools with: xcode-select --install"
-if ! xcode-select -p >/dev/null 2>&1; then
-  echo "Xcode Command Line Tools are not configured. Run: xcode-select --install" >&2
-  exit 1
-fi
 
 NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
 if (( NODE_MAJOR < 22 )); then
   echo "Miyori requires Node.js 22 or later. Found: $(node --version)" >&2
-  exit 1
-fi
-
-if [[ "$(uname -s)" != "Darwin" ]]; then
-  echo "This bootstrap script currently targets macOS." >&2
   exit 1
 fi
 
@@ -42,20 +33,15 @@ fi
 echo "==> Installing JavaScript dependencies"
 pnpm install
 
-if [[ ! -f "$ROOT/src-tauri/Cargo.lock" ]]; then
-  echo "==> Resolving Rust dependencies and creating Cargo.lock"
-  cargo generate-lockfile --manifest-path "$ROOT/src-tauri/Cargo.toml"
-fi
+echo "==> Building the browser application"
+pnpm build
 
-if [[ -z "${GOOSE_BINARY:-}" ]] && command -v goose >/dev/null 2>&1; then
-  export GOOSE_BINARY="$(command -v goose)"
-fi
-
-if [[ -n "${GOOSE_BINARY:-}" ]]; then
-  echo "==> Goose executable: $GOOSE_BINARY"
+if command -v ollama >/dev/null 2>&1; then
+  echo "==> Ollama found; local chat will use the models you already installed."
 else
-  echo "==> Goose was not found. Miyori will still launch, but chat will remain disconnected until Goose is installed."
+  echo "==> Ollama was not found. Install it from https://ollama.com for free local chat,"
+  echo "    or configure a model provider in Miyori's settings."
 fi
 
-echo "==> Starting Miyori desktop development build"
-exec pnpm tauri dev
+echo "==> Starting the Miyori browser server"
+exec cargo run --manifest-path "$ROOT/src-tauri/Cargo.toml" --bin miyori -- start

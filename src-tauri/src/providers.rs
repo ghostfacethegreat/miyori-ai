@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
+#[cfg(feature = "desktop")]
 use tauri_plugin_keyring_store::KeyringExt;
 
 use crate::db;
@@ -322,6 +323,7 @@ pub async fn verify_openrouter_key(key: &str) -> Result<OpenRouterKeyStatus, Str
 }
 
 /// Stores a provider secret in the OS keyring. Secrets never touch SQLite.
+#[cfg(feature = "desktop")]
 pub async fn save_secret(
     app: &tauri::AppHandle,
     account: &str,
@@ -339,6 +341,7 @@ pub async fn save_secret(
         .map_err(|error| format!("Could not save the provider key: {error}"))
 }
 
+#[cfg(feature = "desktop")]
 pub async fn read_secret(app: &tauri::AppHandle, account: &str) -> Result<Option<String>, String> {
     let store = app.keyring().store.clone();
     let account = account.to_string();
@@ -348,10 +351,12 @@ pub async fn read_secret(app: &tauri::AppHandle, account: &str) -> Result<Option
         .map_err(|error| format!("Could not read the provider key: {error}"))
 }
 
+#[cfg(feature = "desktop")]
 pub async fn has_secret(app: &tauri::AppHandle, account: &str) -> bool {
     matches!(read_secret(app, account).await, Ok(Some(value)) if !value.trim().is_empty())
 }
 
+#[cfg(feature = "desktop")]
 pub async fn delete_secret(app: &tauri::AppHandle, account: &str) -> Result<(), String> {
     let store = app.keyring().store.clone();
     let account = account.to_string();
@@ -461,6 +466,25 @@ pub async fn upsert_connection(
         created_at,
         updated_at: now,
     })
+}
+
+pub async fn get_connection(
+    pool: &SqlitePool,
+    id: &str,
+) -> Result<Option<ProviderConnection>, String> {
+    Ok(list_connections(pool)
+        .await?
+        .into_iter()
+        .find(|connection| connection.id == id))
+}
+
+/// One key per connection, except OpenRouter, whose single account key is
+/// shared with the legacy desktop settings.
+pub fn secret_account(kind: ProviderKind, connection_id: &str) -> String {
+    match kind {
+        ProviderKind::Openrouter => OPENROUTER_KEY_ACCOUNT.to_string(),
+        _ => format!("miyori.provider.{connection_id}"),
+    }
 }
 
 pub async fn delete_connection(pool: &SqlitePool, id: &str) -> Result<bool, String> {

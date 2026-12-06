@@ -1932,3 +1932,152 @@ h1 em { color: #ffb3d1; text-shadow: 0 0 26px rgba(255, 140, 195, .25); }
   border: 1px solid rgba(255, 255, 255, .55);
   border-radius: 4px;
 }
+
+/* ── Workspace panel: agents, skills and memory ─────────────────────────── */
+.studio-panel {
+  width: min(720px, 100%);
+  max-height: min(84vh, 740px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid rgba(210, 195, 245, .14);
+  border-radius: 16px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .45);
+}
+.studio-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 24px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.studio-head h2 {
+  margin: 6px 0 0;
+  font-size: 20px;
+  letter-spacing: -.4px;
+}
+.studio-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 12px 24px 0;
+}
+.studio-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.studio-tabs button:hover { color: #e8def9; background: rgba(202, 183, 246, .07); }
+.studio-tabs button.active {
+  color: #eadcff;
+  background: rgba(162, 130, 218, .13);
+  border-color: rgba(195, 168, 255, .16);
+}
+.studio-body {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 24px 24px;
+}
+.studio-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.studio-form input,
+.studio-form textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(28, 23, 39, .62);
+  color: #e7ddf3;
+  font-size: 12px;
+  outline: 0;
+  resize: vertical;
+}
+.studio-form input:focus,
+.studio-form textarea:focus { border-color: rgba(195, 168, 255, .36); }
+.studio-form .companion-primary-button { align-self: flex-start; }
+.studio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.studio-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(27, 23, 40, .55);
+}
+.studio-row > div:first-child {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.studio-row strong { font-size: 12px; color: #e5dbf2; }
+.studio-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+}
+.studio-row-actions { display: flex; align-items: center; gap: 6px; }
+
+/* ── Responsive browser layout ──────────────────────────────────────────── */
+@media (max-width: 900px) {
+  body { min-width: 0; overflow: auto; }
+  .app-shell { flex-direction: column; height: auto; min-height: 100dvh; }
+  .sidebar {
+    width: 100%;
+    flex: none;
+    padding: 14px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .new-chat-button { margin-top: 14px; }
+  .nav-section-label, .recent-label { margin-top: 16px; }
+  .session-list { max-height: 140px; }
+  .sidebar-bottom { margin-top: 12px; }
+  .engine-card { display: none; }
+  .main-area { min-height: 72dvh; }
+  .topbar { height: 52px; flex-basis: 52px; padding: 0 14px; }
+  .chat-page { padding: 0 14px; }
+  .chat-body { flex-direction: column; }
+  .companion-stage { width: 100%; flex: none; padding: 12px 0 0; }
+  .chat-scroll { padding-top: 18px; }
+  .conversation { margin-top: 18px; }
+  .statusbar { display: none; }
+  .composer-dock { padding-bottom: 14px; }
+  .studio-panel, .companion-library, .agent-settings-dialog { width: 100%; max-height: 92dvh; }
+  .studio-body, .studio-head, .studio-tabs { padding-left: 16px; padding-right: 16px; }
+}
+
+@media (max-width: 600px) {
+  .brand-copy span, .privacy-chip span, .send-hint { display: none; }
+  .topbar-actions { gap: 2px; }
+  .welcome-section h1 { font-size: 27px; }
+  .welcome-prompts { flex-wrap: wrap; }
+  .workspace-picker { flex-direction: column; align-items: stretch; gap: 6px; }
+  .composer-toolbar { flex-wrap: wrap; gap: 8px; }
+  .message-row { gap: 9px; }
+  .message-avatar { width: 26px; height: 26px; flex-basis: 26px; }
+  .studio-row { align-items: flex-start; flex-direction: column; }
+}

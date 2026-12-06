@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc } from "../lib/bridge";
 import { CircleAlert, LoaderCircle, RefreshCw } from "lucide-react";
 import type { VrmExpressionPreset } from "../lib/vrm";
 import type { VrmSceneController, VrmViewportStatus } from "../lib/vrmScene";

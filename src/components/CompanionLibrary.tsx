@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { invoke, pickAvatarFile, uploadAvatarFile } from "../lib/bridge";
 import {
   Check,
   Download,
@@ -247,18 +246,13 @@ export default function CompanionLibrary({
   };
 
   const importAvatar = async () => {
-    const selected = await open({
-      multiple: false,
-      directory: false,
-      title: "Import a VRM avatar for this companion",
-      filters: [{ name: "VRM avatar", extensions: ["vrm"] }],
-    });
-    if (typeof selected !== "string") return;
+    const file = await pickAvatarFile();
+    if (!file) return;
 
     setImportingAvatar(true);
     setError(null);
     try {
-      const path = await invoke<string>("import_vrm_avatar", { filePath: selected });
+      const path = await uploadAvatarFile(file);
       setDraft((current) => ({ ...current, avatarPath: path }));
       setAvatarPreviewPath(path);
     } catch (reason) {

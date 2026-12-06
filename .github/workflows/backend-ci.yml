@@ -19,17 +19,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Tauri system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libdbus-1-dev \
-            pkg-config
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -43,8 +32,46 @@ jobs:
       - name: Format check
         run: cargo fmt --check
 
-      - name: Clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: Clippy (browser + CLI)
+        run: cargo clippy --all-targets -- -D warnings
 
-      - name: Test
+      - name: Test (browser + CLI)
         run: cargo test
+
+  browser-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the browser app
+        run: pnpm build
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the Miyori server and CLI
+        run: cargo build --manifest-path src-tauri/Cargo.toml --bin miyori
+
+      - name: Start the server and check it answers
+        run: |
+          MIYORI_DATA_DIR="$RUNNER_TEMP/miyori" MIYORI_PORT=8787 \
+            ./src-tauri/target/debug/miyori serve &
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8787/api/health >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo "The Miyori server did not answer" >&2
+          exit 1

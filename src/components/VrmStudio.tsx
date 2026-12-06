@@ -1,6 +1,11 @@
 import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import {
+  convertFileSrc,
+  invoke,
+  pickAvatarFile,
+  pickFile,
+  uploadAvatarFile,
+} from "../lib/bridge";
 import { Box, Check, CircleAlert, CloudUpload, Copy, FileImage, FileUp, KeyRound, LoaderCircle, RefreshCw, Sparkles, UserRound, X } from "lucide-react";
 import type { CompanionProfile } from "../lib/types";
 import { VRM_EXPRESSION_OPTIONS, type VrmExpressionPreset } from "../lib/vrm";
@@ -160,19 +165,14 @@ export default function VrmStudio({
   };
 
   const importExistingVrm = async () => {
-    const selected = await open({
-      multiple: false,
-      directory: false,
-      title: "Import an existing VRM avatar",
-      filters: [{ name: "VRM avatar", extensions: ["vrm"] }],
-    });
-    if (typeof selected !== "string") return;
+    const file = await pickAvatarFile();
+    if (!file) return;
 
     setImporting(true);
     setError(null);
     setNotice(null);
     try {
-      const path = await invoke<string>("import_vrm_avatar", { filePath: selected });
+      const path = await uploadAvatarFile(file);
       setImportedAvatarPath(path);
       setPreviewAvatarPath(path);
       setPreviewExpression("neutral");
@@ -186,16 +186,14 @@ export default function VrmStudio({
   };
 
   const chooseImage = async () => {
-    const selected = await open({
-      multiple: false,
-      directory: false,
-      title: "Choose one full-body character reference",
-      filters: [{ name: "Character reference", extensions: ["png", "jpg", "jpeg"] }],
-    });
-    if (typeof selected === "string") {
-      setImagePath(selected);
-      setError(null);
-    }
+    const file = await pickFile("image/png,image/jpeg");
+    if (!file) return;
+    // A browser cannot hand a native file path to the server-side generator.
+    // Keep the reference for preview, but generation stays a desktop feature.
+    setImagePath(URL.createObjectURL(file));
+    setError(
+      "Image-to-VRM generation needs the desktop shell. Import an existing .vrm avatar here for free.",
+    );
   };
 
   const startGeneration = async () => {

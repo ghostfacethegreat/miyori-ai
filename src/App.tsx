@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
+import { invoke, listen, open } from "./lib/bridge";
 import CompanionLibrary from "./components/CompanionLibrary";
 import AgentSettingsModal from "./components/AgentSettingsModal";
 import VrmStudio from "./components/VrmStudio";
 import CompanionStage from "./components/CompanionStage";
+import StudioPanel, { type StudioTab } from "./components/StudioPanel";
 import {
   readStageBackground,
   writeStageBackground,
@@ -99,6 +98,8 @@ export default function App() {
   const [showCompanionLibrary, setShowCompanionLibrary] = useState(false);
   const [showAgentSettings, setShowAgentSettings] = useState(false);
   const [showVrmStudio, setShowVrmStudio] = useState(false);
+  const [showStudio, setShowStudio] = useState<StudioTab | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [agentSettings, setAgentSettings] = useState<AgentRuntimeSettings | null>(null);
   const [activeCompanion, setActiveCompanion] = useState<CompanionProfile | null>(null);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
@@ -509,6 +510,23 @@ export default function App() {
     }
   };
 
+  const createProviderSession = async (connectionId: string) => {
+    try {
+      const raw = await invoke<unknown>("create_session", {
+        workspace: `provider://${connectionId}`,
+        title: "Provider chat",
+      });
+      const session = normalizeSession(raw);
+      if (!session) throw new Error("The backend did not return a session summary");
+      setSessions((current) => sortSessions(upsertSession(current, session)));
+      setShowAgentSettings(false);
+      await selectSession(session);
+      setNotice("This conversation is using your configured model provider.");
+    } catch (error) {
+      setNotice(`Could not start the provider chat: ${errorMessage(error)}`);
+    }
+  };
+
   const closeSession = async (session: SessionSummary) => {
     if (runningIdRef.current === session.sessionId) {
       setNotice("Stop the active response before closing this session.");
@@ -568,11 +586,12 @@ export default function App() {
     }
 
     const local = isLocalCompanionSession(session);
-    if (!local && !goose?.available) {
+    const direct = local || session.workspace.startsWith("provider://");
+    if (!direct && !goose?.available) {
       setNotice(goose?.message ?? "Goose CLI was not found. Install Goose or set GOOSE_BINARY, then refresh.");
       return;
     }
-    if (!local && (!session.workspace.trim() || !isAbsoluteWorkspace(session.workspace))) {
+    if (!direct && (!session.workspace.trim() || !isAbsoluteWorkspace(session.workspace))) {
       setNotice("This session needs an absolute workspace folder before Goose can run.");
       return;
     }
@@ -597,15 +616,25 @@ export default function App() {
     recordActivity(session.sessionId, {
       message: local
         ? `Talking with ${activeCompanion?.name ?? "your companion"} on this Mac`
-        : "Connecting to Goose",
+        : direct
+          ? "Talking with your configured model provider"
+          : "Connecting to Goose",
       level: "info",
     });
 
     try {
-      if (local) {
-        await invoke("run_companion_chat", { sessionId: session.sessionId, prompt });
+      if (direct) {
+        await invoke("run_companion_chat", {
+          sessionId: session.sessionId,
+          prompt,
+          agentId: selectedAgentId,
+        });
       } else {
-        await invoke("run_prompt", { sessionId: session.sessionId, prompt });
+        await invoke("run_prompt", {
+          sessionId: session.sessionId,
+          prompt,
+          agentId: selectedAgentId,
+        });
       }
     } catch (error) {
       setNotice(`Could not send the prompt: ${errorMessage(error)}`);
@@ -663,9 +692,12 @@ export default function App() {
   const visibleSessions = filterSessions(orderedSessions, sessionQuery);
   const selectedSession = orderedSessions.find((item) => item.sessionId === selectedSessionId) ?? null;
   const localChatSelected = selectedSession ? isLocalCompanionSession(selectedSession) : false;
+  const providerChatSelected = selectedSession?.workspace.startsWith("provider://") ?? false;
   const localModelLabel = localRuntime?.recommendedModel?.split(":")[0] ?? "local model";
   /** True when the composer will talk to the on-device model, whether or not a session exists yet. */
-  const onDeviceChat = localChatSelected || (!gooseReady && Boolean(localRuntime?.available));
+  const onDeviceChat =
+    localChatSelected ||
+    (!providerChatSelected && !gooseReady && Boolean(localRuntime?.available));
   const messages = selectedSessionId ? transcripts[selectedSessionId] ?? [] : [];
   const visibleActivity = selectedSessionId ? activity[selectedSessionId] ?? [] : [];
   const streaming = Boolean(runningSessionId && runningSessionId === selectedSessionId);
@@ -697,10 +729,10 @@ export default function App() {
         <div className="nav-section-label">EXPLORE</div>
         <nav className="primary-nav" aria-label="Main navigation">
           <button className="nav-item active"><MessageCircle size={17} /><span>Chat</span><span className="nav-indicator" /></button>
-          <button className="nav-item" disabled title="Coming after the agent session milestone"><Bot size={17} /><span>Agents</span><span className="soon-label">SOON</span></button>
+          <button className="nav-item" onClick={() => setShowStudio("agents")}><Bot size={17} /><span>Agents</span>{selectedAgentId && <span className="nav-indicator" />}</button>
           <button className="nav-item" onClick={() => setShowCompanionLibrary(true)}><WandSparkles size={17} /><span>Companions</span></button>
           <button className="nav-item" onClick={() => setShowVrmStudio(true)}><Box size={17} /><span>VRM Studio</span></button>
-          <button className="nav-item" disabled title="Coming in a later milestone"><Layers3 size={17} /><span>Skills & tools</span><span className="soon-label">SOON</span></button>
+          <button className="nav-item" onClick={() => setShowStudio("skills")}><Layers3 size={17} /><span>Skills & memory</span></button>
         </nav>
 
         <div className="nav-section-label recent-label">YOUR CHATS</div>
@@ -864,7 +896,7 @@ export default function App() {
 
           <div className="composer-dock">
             {notice && <div className="notice-banner" role="status"><span>{notice}</span><button className="icon-button tiny" onClick={() => setNotice(null)} aria-label="Dismiss notice"><X size={14} /></button></div>}
-            {!gooseReady && (
+            {!gooseReady && !providerChatSelected && (
               localRuntime?.available ? (
                 <div className="connect-banner local-ready">
                   <div className="connect-icon"><Cpu size={17} /></div>
@@ -894,12 +926,22 @@ export default function App() {
             <div className="workspace-picker">
               <div className="workspace-label">
                 {onDeviceChat ? <Cpu size={14} /> : <FolderOpen size={14} />}
-                <span>{onDeviceChat ? "ON-DEVICE CHAT" : goose?.mode === "remote" ? "SERVER WORKSPACE" : "LOCAL WORKSPACE"}</span>
+                <span>
+                  {providerChatSelected
+                    ? "MODEL PROVIDER"
+                    : onDeviceChat
+                      ? "ON-DEVICE CHAT"
+                      : goose?.mode === "remote"
+                        ? "SERVER WORKSPACE"
+                        : "LOCAL WORKSPACE"}
+                </span>
               </div>
               <button
                 className={`workspace-select ${selectedSession?.workspace ? "selected" : ""}`}
                 onClick={() => {
-                  if (onDeviceChat) {
+                  if (providerChatSelected) {
+                    setShowAgentSettings(true);
+                  } else if (onDeviceChat) {
                     void createLocalSession();
                   } else if (goose?.mode === "remote") {
                     setShowAgentSettings(true);
@@ -909,12 +951,14 @@ export default function App() {
                 }}
               >
                 <span>
-                  {onDeviceChat
-                    ? `Private chat · ${localModelLabel} on this Mac`
-                    : selectedSession?.workspace ||
-                      (goose?.mode === "remote"
-                        ? agentSettings?.workspace || "/workspace on agent server"
-                        : "Choose a local folder to start a session")}
+                  {providerChatSelected
+                    ? selectedSession?.label || "Configured provider"
+                    : onDeviceChat
+                      ? `Private chat · ${localModelLabel} on this Mac`
+                      : selectedSession?.workspace ||
+                        (goose?.mode === "remote"
+                          ? agentSettings?.workspace || "/workspace on agent server"
+                          : "Choose a local folder to start a session")}
                 </span>
                 {onDeviceChat ? <Cpu size={15} /> : <FolderOpen size={15} />}
               </button>
@@ -969,9 +1013,11 @@ export default function App() {
             <div className="composer-footnote">
               <ShieldCheck size={12} />
               <span>
-                {onDeviceChat
-                  ? `This chat runs on your Mac with ${localModelLabel}. Nothing leaves the device. ${activeCompanion ? `${activeCompanion.name}'s personality shapes the replies.` : "Choose a companion to shape the replies."}`
-                  : `${goose?.mode === "remote" ? "This workspace lives on the remote agent server. Agent tools run there under that server's security policy, not inside a sandbox created by Miyori." : "The selected folder sets the local Goose working directory. It is not an OS sandbox. Goose tools inherit the access granted to the Goose process."}${activeCompanion ? ` Active companion: ${activeCompanion.name}. Its profile context is included with each message sent to the ${goose?.mode === "remote" ? "remote server" : "local Goose runtime"}.` : " Choose a companion to personalize your chat."}`}
+                {providerChatSelected
+                  ? `This chat uses your configured model provider. The API key stays on the Miyori server and is never sent to the browser.${activeCompanion ? ` Active companion: ${activeCompanion.name}.` : ""}`
+                  : onDeviceChat
+                    ? `This chat runs on your Mac with ${localModelLabel}. Nothing leaves the device. ${activeCompanion ? `${activeCompanion.name}'s personality shapes the replies.` : "Choose a companion to shape the replies."}`
+                    : `${goose?.mode === "remote" ? "This workspace lives on the remote agent server. Agent tools run there under that server's security policy, not inside a sandbox created by Miyori." : "The selected folder sets the local Goose working directory. It is not an OS sandbox. Goose tools inherit the access granted to the Goose process."}${activeCompanion ? ` Active companion: ${activeCompanion.name}. Its profile context is included with each message sent to the ${goose?.mode === "remote" ? "remote server" : "local Goose runtime"}.` : " Choose a companion to personalize your chat."}`}
               </span>
             </div>
           </div>
@@ -1000,7 +1046,24 @@ export default function App() {
           onCompanionUpdated={() => void refreshActiveCompanion()}
         />
       )}
-      {showAgentSettings && <AgentSettingsModal onClose={() => setShowAgentSettings(false)} onSaved={() => void refreshGoose()} />}
+      {showStudio && (
+        <StudioPanel
+          initialTab={showStudio}
+          onClose={() => setShowStudio(null)}
+          onUseAgent={(agent) => {
+            setSelectedAgentId(agent?.id ?? null);
+            setNotice(agent ? `${agent.name} is shaping this conversation.` : "Agent instructions cleared.");
+          }}
+          activeAgentId={selectedAgentId}
+        />
+      )}
+      {showAgentSettings && (
+        <AgentSettingsModal
+          onClose={() => setShowAgentSettings(false)}
+          onSaved={() => void refreshGoose()}
+          onStartProviderChat={(connectionId) => void createProviderSession(connectionId)}
+        />
+      )}
 
       {permissionRequest && (
         <div className="modal-backdrop">

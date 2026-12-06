@@ -211,6 +211,23 @@ pub async fn get_setting(pool: &SqlitePool, key: &str) -> Result<Option<String>,
         .map_err(|error| format!("Could not read Miyori setting: {error}"))
 }
 
+#[derive(Debug, Clone, Serialize, FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingRow {
+    pub key: String,
+    pub value: String,
+    pub updated_at: i64,
+}
+
+pub async fn list_settings(pool: &SqlitePool) -> Result<Vec<SettingRow>, String> {
+    sqlx::query_as::<_, SettingRow>(
+        "SELECT key, value, updated_at FROM app_settings ORDER BY key ASC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|error| format!("Could not list Miyori settings: {error}"))
+}
+
 pub async fn clear_agent_session_ids(pool: &SqlitePool) -> Result<(), String> {
     sqlx::query(
         "UPDATE sessions

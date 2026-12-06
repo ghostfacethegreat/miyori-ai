@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/bridge";
 import { Check, KeyRound, RefreshCw, Trash2 } from "lucide-react";
 import type {
   OpenRouterKeyStatus,
@@ -25,7 +25,13 @@ function messageOf(reason: unknown): string {
  * Free-first provider connections. The catalog is fetched live, and Miyori
  * never silently falls back to a paid model.
  */
-export default function ProviderPanel({ onChanged }: { onChanged?: () => void }) {
+export default function ProviderPanel({
+  onChanged,
+  onStartChat,
+}: {
+  onChanged?: () => void;
+  onStartChat?: (connection: ProviderConnection) => void;
+}) {
   const [connections, setConnections] = useState<ProviderConnection[]>([]);
   const [catalog, setCatalog] = useState<ProviderCatalog | null>(null);
   const [keyInput, setKeyInput] = useState("");
@@ -77,7 +83,7 @@ export default function ProviderPanel({ onChanged }: { onChanged?: () => void })
       });
       setNotice(
         keyInput.trim()
-          ? "OpenRouter key saved in the OS keyring."
+          ? "OpenRouter key saved in Miyori's private secret store."
           : "OpenRouter connection saved.",
       );
       onChanged?.();
@@ -189,7 +195,7 @@ export default function ProviderPanel({ onChanged }: { onChanged?: () => void })
           <label className="agent-settings-field">
             <span>
               OpenRouter API key{" "}
-              <b>{openrouter?.hasKey ? "Stored in OS keyring" : "Required once"}</b>
+              <b>{openrouter?.hasKey ? "Stored privately" : "Required once"}</b>
             </span>
             <div className="agent-secret-input">
               <KeyRound size={15} />
@@ -242,6 +248,16 @@ export default function ProviderPanel({ onChanged }: { onChanged?: () => void })
           >
             {busy === "save" ? "Saving…" : openrouter ? "Update" : "Connect"}
           </button>
+          {openrouter?.hasKey && openrouter.modelId && onStartChat && (
+            <button
+              type="button"
+              className="companion-secondary-button"
+              onClick={() => onStartChat(openrouter)}
+              disabled={busy !== null}
+            >
+              Chat with {openrouter.modelId.split("/").pop()}
+            </button>
+          )}
         </div>
 
         {status && (
